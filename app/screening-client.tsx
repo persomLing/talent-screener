@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type GateStatus = "pass" | "fail" | "pending";
 
@@ -273,6 +273,14 @@ export function ScreeningClient() {
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const project = params.get("project");
+    const profile = params.get("profile");
+    if (project) setProjectUrl(project);
+    if (profile) setProfileUrl(profile);
+  }, []);
+
   const counts = useMemo(
     () => ({
       all: results.length,
@@ -323,17 +331,19 @@ export function ScreeningClient() {
   return (
     <main>
       <header className="topbar">
-        <div className="brand">
+        <a className="brand brand-link" href="/">
           <div className="brand-mark">源</div>
           <div>
             <b>开源人才筛选台</b>
             <span>Open-source Talent Review</span>
           </div>
-        </div>
-        <div className="header-note">
-          <span className="live-dot" />
-          仅审核公开开源信息
-        </div>
+        </a>
+        <nav className="main-nav" aria-label="主导航">
+          <a href="/search">人才搜索</a>
+          <a className="active" href="/">
+            AI 审核
+          </a>
+        </nav>
       </header>
 
       <section className="hero">
