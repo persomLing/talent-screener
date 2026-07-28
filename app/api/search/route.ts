@@ -279,8 +279,12 @@ function createReasons(
   return reasons;
 }
 
-function dedupeProjects<T extends { projectUrl: string }>(items: T[]) {
-  return [...new Map(items.map((item) => [item.projectUrl, item])).values()];
+function dedupeProjects<T extends { projectUrl: string; profileUrl?: string }>(items: T[]) {
+  return [
+    ...new Map(
+      items.map((item) => [`${item.profileUrl || "unknown"}::${item.projectUrl}`, item]),
+    ).values(),
+  ];
 }
 
 async function searchGitHub(input: NormalizedInput): Promise<TalentResult[]> {
@@ -297,60 +301,93 @@ async function searchGitHub(input: NormalizedInput): Promise<TalentResult[]> {
       .flatMap((payload) => payload.items || [])
       .filter(
         (repo: any) =>
-          repo.owner?.type === "User" &&
+          ["User", "Organization"].includes(repo.owner?.type) &&
           licenseValue(repo.license) &&
           languageMatches(repo.language, input.languages) &&
           financeSignals(repo.name, repo.description, repo.topics).length > 0,
       )
       .map((repo: any) => [repo.html_url, repo]),
-  ).values()].slice(0, 30) as any[];
+  ).values()].slice(0, 24) as any[];
 
   const userCache = new Map<string, Promise<any>>();
-  const results = await Promise.all(
+  const resultGroups = await Promise.all(
     candidates.map(async (repo: any) => {
-      if (!userCache.has(repo.owner.login)) {
-        userCache.set(
-          repo.owner.login,
-          fetchJson<any>(
-            `https://api.github.com/users/${encodeURIComponent(repo.owner.login)}`,
-          ).catch(() => repo.owner),
-        );
-      }
-      const user = await userCache.get(repo.owner.login);
-      if (!user || user.type !== "User" || /\[bot\]$/i.test(user.login)) return null;
       const license = licenseValue(repo.license);
-      if (!license) return null;
-      const chinese = chineseSignals(user.bio, repo.description, repo.name);
-      const blog = detectTechBlog(user.blog);
-      if (blog) chinese.push(`关联${blog.source}博客`);
-      if (input.chineseOnly && !chinese.length) return null;
+      if (!license) return [];
       const finance = financeSignals(repo.name, repo.description, repo.topics);
-      return {
-        id: `github:${user.login}:${repo.id}`,
-        platform: "GitHub" as const,
-        sourceType: "code" as const,
-        name: user.name || user.login,
-        username: user.login,
-        avatarUrl: user.avatar_url,
-        profileUrl: user.html_url,
-        blogUrl: blog?.url,
-        blogSource: blog?.source,
-        projectName: repo.full_name,
-        projectUrl: repo.html_url,
-        description: repo.description || "暂无项目简介",
-        contact: user.email || undefined,
-        location: user.location || undefined,
-        language: repo.language || undefined,
-        stars: repo.stargazers_count || 0,
-        updatedAt: repo.pushed_at || repo.updated_at,
-        license,
-        chineseSignals: chinese,
-        financeSignals: finance,
-        matchReasons: createReasons(license, repo.language, input.activeWithin, finance, chinese),
-      };
+      const contributors =
+        repo.owner.type === "User"
+          ? [repo.owner]
+          : await fetchJson<any[]>(
+              `https://api.github.com/repos/${repo.full_name}/contributors?per_page=6&anon=false`,
+            )
+              .then((items) =>
+                items
+                  .filter(
+                    (item) =>
+                      item?.login &&
+                      item.type === "User" &&
+                      !/\[bot\]$/i.test(item.login),
+                  )
+                  .slice(0, 3),
+              )
+              .catch(() => []);
+
+      const people = await Promise.all(
+        contributors.map(async (contributor: any) => {
+          if (!userCache.has(contributor.login)) {
+            userCache.set(
+              contributor.login,
+              fetchJson<any>(
+                `https://api.github.com/users/${encodeURIComponent(contributor.login)}`,
+              ).catch(() => contributor),
+            );
+          }
+          const user = await userCache.get(contributor.login);
+          if (!user || user.type !== "User" || /\[bot\]$/i.test(user.login)) return null;
+          const chinese = chineseSignals(user.bio, repo.description, repo.name);
+          const blog = detectTechBlog(user.blog);
+          if (blog) chinese.push(`关联${blog.source}博客`);
+          if (input.chineseOnly && !chinese.length) return null;
+          const matchReasons = createReasons(
+            license,
+            repo.language,
+            input.activeWithin,
+            finance,
+            chinese,
+          );
+          if (repo.owner.type === "Organization") {
+            matchReasons.unshift("组织开源项目中的可核验个人贡献者");
+          }
+          return {
+            id: `github:${user.login}:${repo.id}`,
+            platform: "GitHub" as const,
+            sourceType: "code" as const,
+            name: user.name || user.login,
+            username: user.login,
+            avatarUrl: user.avatar_url,
+            profileUrl: user.html_url,
+            blogUrl: blog?.url,
+            blogSource: blog?.source,
+            projectName: repo.full_name,
+            projectUrl: repo.html_url,
+            description: repo.description || "暂无项目简介",
+            contact: user.email || undefined,
+            location: user.location || undefined,
+            language: repo.language || undefined,
+            stars: repo.stargazers_count || 0,
+            updatedAt: repo.pushed_at || repo.updated_at,
+            license,
+            chineseSignals: chinese,
+            financeSignals: finance,
+            matchReasons,
+          };
+        }),
+      );
+      return people.filter(Boolean) as TalentResult[];
     }),
   );
-  return results.filter(Boolean) as TalentResult[];
+  return resultGroups.flat();
 }
 
 async function searchGitLab(input: NormalizedInput): Promise<TalentResult[]> {
@@ -749,16 +786,16 @@ export async function POST(request: NextRequest) {
     );
 
     return NextResponse.json({
-      results: results.slice(0, 36),
+      results: results.slice(0, 60),
       meta: {
-        count: Math.min(results.length, 36),
+        count: Math.min(results.length, 60),
         page: input.page,
-        hasMore: results.length >= 18,
+        hasMore: input.page < 5 && results.length >= 8,
         platforms: [...new Set(results.map((item) => item.platform))],
         failedPlatforms: settled
           .map((item, index) => (item.status === "rejected" ? index : -1))
           .filter((index) => index >= 0),
-        note: "金融词库已启用；代码平台返回个人开源项目，内容平台返回个人技术作者与文章。",
+        note: "金融词库已启用；代码平台会从个人项目及组织项目贡献记录中识别个人用户，内容平台返回个人技术作者与文章。",
       },
     });
   } catch (error) {

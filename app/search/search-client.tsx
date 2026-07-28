@@ -90,7 +90,7 @@ export function SearchClient() {
   const [platforms, setPlatforms] = useState<string[]>(
     platformOptions.map(([value]) => value),
   );
-  const [languages, setLanguages] = useState<string[]>(["TypeScript", "Python"]);
+  const [languages, setLanguages] = useState<string[]>([]);
   const [activeWithin, setActiveWithin] = useState("12");
   const [chineseOnly, setChineseOnly] = useState(false);
   const [sort, setSort] = useState("updated");
@@ -143,7 +143,7 @@ export function SearchClient() {
         append
           ? [
               ...new Map(
-                [...current, ...payload.results].map((item: TalentResult) => [item.projectUrl, item]),
+                [...current, ...payload.results].map((item: TalentResult) => [item.id, item]),
               ).values(),
             ]
           : payload.results,
@@ -188,13 +188,18 @@ export function SearchClient() {
           <p>同时搜索代码平台和中文技术内容平台：底层默认检索基金、投顾、量化、财富管理、投资、FinTech、Portfolio 等金融主题。</p>
         </div>
 
-        <form className="search-box" onSubmit={search}>
+        <form
+          className={`search-box ${loading ? "searching" : ""}`}
+          onSubmit={search}
+          aria-busy={loading}
+        >
           <div className="keyword-row">
             <label>
               <span>想找什么人才</span>
               <input
                 value={keywords}
                 onChange={(event) => setKeywords(event.target.value)}
+                disabled={loading}
                 placeholder="可选：MCP、Agent、vLLM、React（留空则只按金融词库）"
               />
             </label>
@@ -218,11 +223,12 @@ export function SearchClient() {
                   <div className="platform-menu-actions">
                     <button
                       type="button"
+                      disabled={loading}
                       onClick={() => setPlatforms(platformOptions.map(([value]) => value))}
                     >
                       全选
                     </button>
-                    <button type="button" onClick={() => setPlatforms([])}>
+                    <button type="button" disabled={loading} onClick={() => setPlatforms([])}>
                       清空
                     </button>
                   </div>
@@ -231,6 +237,7 @@ export function SearchClient() {
                       <input
                         type="checkbox"
                         checked={platforms.includes(value)}
+                        disabled={loading}
                         onChange={() => togglePlatform(value)}
                       />
                       <span>{label}</span>
@@ -241,7 +248,11 @@ export function SearchClient() {
             </div>
             <label>
               <span>最近活跃</span>
-              <select value={activeWithin} onChange={(event) => setActiveWithin(event.target.value)}>
+              <select
+                value={activeWithin}
+                disabled={loading}
+                onChange={(event) => setActiveWithin(event.target.value)}
+              >
                 <option value="3">3 个月内</option>
                 <option value="6">6 个月内</option>
                 <option value="12">12 个月内</option>
@@ -250,7 +261,7 @@ export function SearchClient() {
             </label>
             <label>
               <span>排序</span>
-              <select value={sort} onChange={(event) => setSort(event.target.value)}>
+              <select value={sort} disabled={loading} onChange={(event) => setSort(event.target.value)}>
                 <option value="updated">最近更新</option>
                 <option value="stars">项目热度</option>
               </select>
@@ -259,6 +270,7 @@ export function SearchClient() {
               <input
                 type="checkbox"
                 checked={chineseOnly}
+                disabled={loading}
                 onChange={(event) => setChineseOnly(event.target.checked)}
               />
               <span>仅看有中文信息</span>
@@ -271,6 +283,7 @@ export function SearchClient() {
                 (language) => (
                   <button
                     type="button"
+                    disabled={loading}
                     className={languages.includes(language) ? "selected" : ""}
                     onClick={() => toggleLanguage(language)}
                     key={language}
@@ -281,6 +294,7 @@ export function SearchClient() {
               )}
               <button
                 type="button"
+                disabled={loading}
                 className={languages.length === 0 ? "selected" : ""}
                 onClick={() => setLanguages([])}
               >
@@ -324,6 +338,27 @@ export function SearchClient() {
       </section>
 
       <section className="search-results">
+        {loading && (
+          <div className="search-transition" role="status" aria-live="polite">
+            <div className="transition-copy">
+              <span className="transition-orbit" aria-hidden="true">
+                <i />
+              </span>
+              <div>
+                <b>正在扩大候选池</b>
+                <small>筛选条件已锁定，本轮完成后可继续调整</small>
+              </div>
+            </div>
+            <div className="transition-stages">
+              <span className="active">检索金融项目</span>
+              <span>识别个人贡献者</span>
+              <span>整理公开证据</span>
+            </div>
+            <div className="transition-track">
+              <i />
+            </div>
+          </div>
+        )}
         <div className="search-results-head">
           <div>
             <span className="section-kicker">个人贡献者</span>
