@@ -161,9 +161,9 @@ function ResultCard({ result }: { result: ScreeningResult }) {
 
       <div className="gate-strip">
         {[
-          ["开源来源", result.gate.source],
+          ["公开来源", result.gate.source],
           ["个人账号", result.gate.individual],
-          ["原创活跃", result.gate.originality],
+          ["原创产出", result.gate.originality],
         ].map(([label, status]) => (
           <div className="gate-item" key={label}>
             <span className={`status-dot status-${status}`} />
@@ -361,24 +361,24 @@ export function ScreeningClient() {
           <div className="form-heading">
             <div>
               <span>开始一次审核</span>
-              <small>支持 GitHub / GitLab 公开项目</small>
+              <small>支持四个代码平台及稀土掘金、CSDN文章</small>
             </div>
             <span className="step-pill">约 30–60 秒</span>
           </div>
 
           <label>
-            <span>开源项目地址 <em>必填</em></span>
+            <span>开源项目或技术文章地址 <em>必填</em></span>
             <input
               type="url"
               value={projectUrl}
               onChange={(event) => setProjectUrl(event.target.value)}
-              placeholder="https://github.com/user/project"
+              placeholder="GitHub / GitLab / Codeberg / Gitee 项目，或掘金 / CSDN文章"
               autoComplete="url"
             />
           </label>
 
           <label>
-            <span>个人用户地址 <small>选填，可提高归因准确度</small></span>
+            <span>个人用户或作者地址 <small>选填，可提高归因准确度</small></span>
             <input
               type="url"
               value={profileUrl}

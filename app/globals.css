@@ -331,9 +331,110 @@ select:focus {
 }
 
 .keyword-row label,
-.filter-row label {
+.filter-row > label,
+.platform-field {
   display: grid;
   gap: 7px;
+}
+
+.platform-field > span {
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.platform-multiselect {
+  position: relative;
+}
+
+.platform-multiselect summary {
+  height: 40px;
+  padding: 0 32px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  background: #fbfcfb;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 11px;
+  list-style: none;
+}
+
+.platform-multiselect summary::-webkit-details-marker {
+  display: none;
+}
+
+.platform-multiselect summary::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid #74807b;
+  border-bottom: 1.5px solid #74807b;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.platform-multiselect[open] summary {
+  border-color: rgba(8, 127, 91, 0.65);
+  box-shadow: 0 0 0 4px rgba(8, 127, 91, 0.08);
+}
+
+.platform-menu {
+  position: absolute;
+  z-index: 20;
+  top: 46px;
+  left: 0;
+  width: 210px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  display: grid;
+  gap: 2px;
+  background: white;
+  box-shadow: 0 16px 36px rgba(23, 32, 29, 0.16);
+}
+
+.platform-menu > label {
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.platform-menu > label:hover {
+  background: var(--green-soft);
+}
+
+.platform-menu input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--green);
+}
+
+.platform-menu span {
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.platform-menu-actions {
+  padding: 3px 3px 7px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+}
+
+.platform-menu-actions button {
+  padding: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 800;
 }
 
 .keyword-row input {
@@ -371,9 +472,120 @@ select:focus {
   padding-top: 16px;
   border-top: 1px dashed var(--line);
   display: grid;
-  grid-template-columns: repeat(4, minmax(120px, 1fr)) auto;
+  grid-template-columns: repeat(3, minmax(130px, 1fr)) auto;
   gap: 12px;
   align-items: end;
+}
+
+.multi-filter,
+.finance-dictionary {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  grid-template-columns: 135px 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.multi-filter > span,
+.finance-dictionary > span {
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.multi-filter > div,
+.finance-dictionary > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.multi-filter button {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fbfcfb;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.multi-filter button:hover {
+  border-color: #9cc5b4;
+  color: var(--green);
+}
+
+.multi-filter button.selected {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.finance-dictionary {
+  padding: 12px;
+  border: 1px solid #dbe9e3;
+  border-radius: 10px;
+  background: #f3f8f5;
+}
+
+.finance-dictionary > span {
+  color: var(--green);
+}
+
+.finance-dictionary b {
+  padding: 5px 7px;
+  border-radius: 5px;
+  color: #49625a;
+  background: white;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.finance-dictionary small {
+  color: var(--green);
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.blog-sources {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 9px;
+  align-items: center;
+}
+
+.blog-sources > div {
+  display: grid;
+  gap: 2px;
+}
+
+.blog-sources span {
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.blog-sources small {
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.blog-sources > a {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--blue);
+  background: white;
+  font-size: 9px;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.blog-sources > a:hover {
+  border-color: #9cb6cb;
+  background: #f6f9fb;
 }
 
 .check-label {
@@ -487,6 +699,30 @@ select:focus {
   white-space: nowrap;
 }
 
+.source-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.source-badges b {
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.code-badge {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.article-badge {
+  color: var(--blue);
+  background: #eaf2f8;
+}
+
 .project-block {
   margin-top: 16px;
   padding: 14px;
@@ -526,6 +762,21 @@ select:focus {
   color: var(--muted);
   background: white;
   font-size: 9px;
+}
+
+.finance-tags {
+  margin-top: 9px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.finance-tags b {
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: var(--orange);
+  background: var(--orange-soft);
+  font-size: 8px;
 }
 
 .match-block {
@@ -589,6 +840,10 @@ select:focus {
   gap: 8px;
 }
 
+.talent-actions.has-blog {
+  grid-template-columns: 0.9fr 1fr 1.35fr;
+}
+
 .talent-actions a {
   height: 38px;
   border: 1px solid var(--line);
@@ -631,6 +886,31 @@ select:focus {
 
 .empty-state b {
   color: var(--ink);
+}
+
+.load-more {
+  min-width: 180px;
+  height: 42px;
+  margin: 24px auto 0;
+  padding: 0 20px;
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  display: block;
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.load-more:hover {
+  background: var(--ink);
+  color: white;
+}
+
+.load-more:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 footer a {
@@ -1199,6 +1479,19 @@ footer b {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .multi-filter,
+  .finance-dictionary {
+    grid-template-columns: 1fr;
+  }
+
+  .blog-sources {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .blog-sources > div {
+    grid-column: 1 / -1;
+  }
+
   .talent-grid {
     grid-template-columns: 1fr;
   }
@@ -1243,6 +1536,14 @@ footer b {
   }
 
   .check-label {
+    grid-column: 1 / -1;
+  }
+
+  .talent-actions.has-blog {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .talent-actions.has-blog .audit-action {
     grid-column: 1 / -1;
   }
 

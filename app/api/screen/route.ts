@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 type EvidenceBundle = {
-  platform: "GitHub" | "GitLab";
+  platform: "GitHub" | "GitLab" | "Codeberg" | "Gitee" | "稀土掘金" | "CSDN";
   project: {
     name: string;
     url: string;
@@ -300,6 +300,212 @@ async function collectGitLab(projectUrl: URL, profileUrl?: URL): Promise<Evidenc
   };
 }
 
+function htmlText(value: string) {
+  return value
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function metaContent(html: string, key: string) {
+  const patterns = [
+    new RegExp(`<meta[^>]+(?:name|property)=["']${key}["'][^>]+content=["']([^"']+)["']`, "i"),
+    new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["']${key}["']`, "i"),
+  ];
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    if (match?.[1]) return htmlText(match[1]);
+  }
+  return "";
+}
+
+async function collectArticle(
+  articleUrl: URL,
+  profileUrl?: URL,
+): Promise<EvidenceBundle> {
+  const isJuejin = articleUrl.hostname === "juejin.cn";
+  const platform = isJuejin ? "稀土掘金" : "CSDN";
+  const html = await fetchText(articleUrl.toString());
+  if (!html) throw new Error(`未能读取${platform}公开文章，请检查地址或稍后重试。`);
+  const text = htmlText(html).slice(0, 10_000);
+  const title =
+    metaContent(html, "og:title") ||
+    htmlText(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "") ||
+    "公开技术文章";
+  const description =
+    metaContent(html, "description") || metaContent(html, "og:description") || text.slice(0, 500);
+  const profileParts = profileUrl?.pathname.split("/").filter(Boolean) || [];
+  const username = profileParts.at(-1) || (isJuejin ? "待核验作者" : articleUrl.pathname.split("/").filter(Boolean)[0]) || "待核验作者";
+  const author =
+    metaContent(html, "author") ||
+    metaContent(html, "article:author") ||
+    username;
+  const individualBlocked = /(官方|公司|企业|团队|学院|研究院|实验室|社区|资讯|客服|平台)/i.test(author);
+  const individual = profileUrl && !individualBlocked ? "pass" : individualBlocked ? "fail" : "pending";
+  const published =
+    metaContent(html, "article:published_time") ||
+    metaContent(html, "datePublished") ||
+    new Date().toISOString();
+  const reasons = [
+    `${platform}公开技术文章`,
+    individual === "pass" ? "文章与个人作者主页可对应" : individual === "fail" ? "作者疑似机构账号" : "作者个人身份仍需核验",
+    "文章内容可作为中文表达与专业判断证据",
+    "尚需补充开源项目与代码贡献证据",
+  ];
+  const chineseSignals = chinesePattern.test(`${title} ${description} ${text}`)
+    ? ["中文技术文章"]
+    : [];
+
+  return {
+    platform,
+    project: {
+      name: title,
+      url: articleUrl.toString(),
+      description,
+      ownerType: individual === "pass" ? "User" : "Unknown",
+      license: "公开技术文章",
+      stars: 0,
+      forks: 0,
+      createdAt: published,
+      updatedAt: published,
+      readmeExcerpt: text.slice(0, 4000),
+    },
+    person: {
+      username,
+      name: author,
+      profileUrl: profileUrl?.toString() || articleUrl.origin,
+      bio: `${platform}技术作者`,
+      accountType: individual === "pass" ? "User" : "Unknown",
+    },
+    activity: [
+      {
+        type: "article",
+        title,
+        url: articleUrl.toString(),
+        date: published,
+      },
+    ],
+    repositories: [],
+    deterministicGate: {
+      source: "pass",
+      individual,
+      originality: "pending",
+      reasons,
+    },
+    chineseSignals,
+  };
+}
+
+function explicitLicense(value: any) {
+  const license =
+    typeof value === "string"
+      ? value
+      : value?.spdx_id || value?.key || value?.name;
+  if (!license || ["NOASSERTION", "OTHER", "UNKNOWN"].includes(String(license).toUpperCase())) {
+    return null;
+  }
+  return String(license);
+}
+
+async function collectForge(
+  projectUrl: URL,
+  profileUrl: URL | undefined,
+  platform: "Codeberg" | "Gitee",
+): Promise<EvidenceBundle> {
+  const parts = projectUrl.pathname.split("/").filter(Boolean);
+  if (parts.length < 2) throw new Error(`${platform} 项目地址应包含个人用户名和仓库名。`);
+  const [owner, repoName] = parts;
+  const isCodeberg = platform === "Codeberg";
+  const api = isCodeberg ? "https://codeberg.org/api/v1" : "https://gitee.com/api/v5";
+  const repo = await fetchJson<any>(
+    `${api}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`,
+  );
+  const username =
+    profileUrl?.pathname.split("/").filter(Boolean)[0] ||
+    repo.owner?.login ||
+    repo.owner?.name ||
+    owner;
+  const [person, repos] = await Promise.all([
+    fetchJson<any>(`${api}/users/${encodeURIComponent(username)}`),
+    fetchJson<any[]>(
+      `${api}/users/${encodeURIComponent(username)}/repos?${isCodeberg ? "limit=30" : "per_page=30&sort=updated"}`,
+    ).catch(() => []),
+  ]);
+
+  const license = explicitLicense(repo.license);
+  const isBot =
+    Boolean(person.bot) ||
+    person.type === "Bot" ||
+    /\[bot\]$/i.test(person.login || person.name || username);
+  const isOrganization = person.type === "Organization" || person.is_admin === false && person.login !== username;
+  const individual = !isBot && !isOrganization ? "pass" : "fail";
+  const originalRepos = repos.filter((item) => !item.fork && !item.mirror);
+  const activity = originalRepos.slice(0, 16).map((item) => ({
+    type: "repository",
+    title: item.full_name || item.name,
+    url: item.html_url || `${projectUrl.origin}/${username}/${item.name}`,
+    date: item.pushed_at || item.updated_at,
+  }));
+  const hasRecent = activity.some((item) => isRecent(item.date));
+  const originality = originalRepos.length > 0 && hasRecent ? "pass" : originalRepos.length ? "pending" : "fail";
+  const source = license ? "pass" : "fail";
+  const reasons = [
+    license ? `项目许可证：${license}` : "项目未发现明确开源许可证",
+    individual === "pass" ? `${platform} 个人用户账号` : "账号可能属于组织或机器人",
+    `个人原创仓库 ${originalRepos.length} 个`,
+    hasRecent ? "近 12 个月发现公开活动" : "近 12 个月活动证据不足",
+  ];
+  const bio = person.description || person.bio || "";
+  const chineseSignals: string[] = [];
+  if (chinesePattern.test(bio)) chineseSignals.push("个人简介含中文");
+  if (chinesePattern.test(repo.description || "")) chineseSignals.push("项目简介含中文");
+
+  return {
+    platform,
+    project: {
+      name: repo.full_name || `${owner}/${repoName}`,
+      url: repo.html_url || projectUrl.toString(),
+      description: repo.description || "",
+      ownerType: individual === "pass" ? "User" : person.type || "Unknown",
+      license,
+      stars: repo.stars_count || repo.stargazers_count || 0,
+      forks: repo.forks_count || 0,
+      createdAt: repo.created_at,
+      updatedAt: repo.pushed_at || repo.updated_at,
+    },
+    person: {
+      username: person.login || username,
+      name: person.full_name || person.name || person.login || username,
+      profileUrl: person.html_url || `${projectUrl.origin}/${username}`,
+      avatarUrl: person.avatar_url,
+      bio,
+      location: person.location || person.address || "",
+      publicEmail: person.email || "",
+      accountType: individual === "pass" ? "User" : person.type || "Unknown",
+      createdAt: person.created_at,
+    },
+    activity,
+    repositories: repos.slice(0, 12).map((item) => ({
+      name: item.full_name || item.name,
+      url: item.html_url || `${projectUrl.origin}/${username}/${item.name}`,
+      description: item.description || "",
+      fork: Boolean(item.fork),
+      language: item.language || "",
+      stars: item.stars_count || item.stargazers_count || 0,
+      updatedAt: item.pushed_at || item.updated_at,
+      license: explicitLicense(item.license),
+    })),
+    deterministicGate: { source, individual, originality, reasons },
+    chineseSignals,
+  };
+}
+
 function parseAiJson(text: string) {
   const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
   return JSON.parse(cleaned);
@@ -387,7 +593,7 @@ async function callAi(input: ScreenRequest, evidence: EvidenceBundle) {
     repositories: evidence.repositories.slice(0, 10),
     activity: evidence.activity.slice(0, 12),
   };
-  const system = `你是开源人才审核员。只依据输入中的 GitHub/GitLab 公开证据审核，不编造事实。
+  const system = `你是技术人才审核员。只依据输入中的公开代码平台或技术文章证据审核，不编造事实。
 先尊重 deterministicGate：任何 fail 都不得推荐；pending 必须写入风险。
 按五维评分：好奇心15、技术品味20、AI杠杆25、学习速度20、泛化能力20。
 返回纯 JSON，结构为：
@@ -441,8 +647,30 @@ export async function POST(request: NextRequest) {
         throw new Error("项目与个人地址必须来自同一平台。");
       }
       evidence = await collectGitLab(projectUrl, profileUrl);
+    } else if (projectUrl.hostname === "codeberg.org") {
+      if (profileUrl && profileUrl.hostname !== "codeberg.org") {
+        throw new Error("项目与个人地址必须来自同一平台。");
+      }
+      evidence = await collectForge(projectUrl, profileUrl, "Codeberg");
+    } else if (projectUrl.hostname === "gitee.com") {
+      if (profileUrl && profileUrl.hostname !== "gitee.com") {
+        throw new Error("项目与个人地址必须来自同一平台。");
+      }
+      evidence = await collectForge(projectUrl, profileUrl, "Gitee");
+    } else if (
+      projectUrl.hostname === "juejin.cn" ||
+      projectUrl.hostname === "blog.csdn.net"
+    ) {
+      if (
+        profileUrl &&
+        profileUrl.hostname !== projectUrl.hostname &&
+        !(projectUrl.hostname === "blog.csdn.net" && profileUrl.hostname.endsWith(".csdn.net"))
+      ) {
+        throw new Error("文章与作者地址必须来自同一内容平台。");
+      }
+      evidence = await collectArticle(projectUrl, profileUrl);
     } else {
-      throw new Error("当前版本支持 github.com 与 gitlab.com 的公开项目。");
+      throw new Error("当前版本支持四个代码平台及稀土掘金、CSDN公开文章。");
     }
 
     const aiResult = await callAi(input, evidence);

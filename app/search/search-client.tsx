@@ -4,11 +4,14 @@ import { FormEvent, useState } from "react";
 
 type TalentResult = {
   id: string;
-  platform: "GitHub" | "GitLab";
+  platform: "GitHub" | "GitLab" | "Codeberg" | "Gitee" | "稀土掘金" | "CSDN";
+  sourceType: "code" | "article";
   name: string;
   username: string;
   avatarUrl?: string;
   profileUrl: string;
+  blogUrl?: string;
+  blogSource?: "稀土掘金" | "CSDN";
   projectName: string;
   projectUrl: string;
   description: string;
@@ -19,6 +22,7 @@ type TalentResult = {
   updatedAt: string;
   license: string;
   chineseSignals: string[];
+  financeSignals: string[];
   matchReasons: string[];
 };
 
@@ -26,9 +30,12 @@ const examples: TalentResult[] = [
   {
     id: "example-search-1",
     platform: "GitHub",
+    sourceType: "code",
     name: "陈墨",
     username: "chenmo-agent",
     profileUrl: "https://github.com/",
+    blogUrl: "https://juejin.cn/",
+    blogSource: "稀土掘金",
     projectName: "chenmo-agent/context-workbench",
     projectUrl: "https://github.com/",
     description: "面向长任务 Agent 的上下文整理与工具编排工作台。",
@@ -38,11 +45,13 @@ const examples: TalentResult[] = [
     updatedAt: new Date().toISOString(),
     license: "MIT",
     chineseSignals: ["项目简介含中文", "个人简介含中文"],
+    financeSignals: ["财富管理", "Investment"],
     matchReasons: ["MIT 开源许可证", "TypeScript 主要项目", "近 12 个月有更新", "发现中文公开信息"],
   },
   {
     id: "example-search-2",
     platform: "GitLab",
+    sourceType: "code",
     name: "方舟",
     username: "fangzhou-labs",
     profileUrl: "https://gitlab.com/",
@@ -54,9 +63,19 @@ const examples: TalentResult[] = [
     updatedAt: new Date(Date.now() - 8 * 86400000).toISOString(),
     license: "Apache-2.0",
     chineseSignals: ["项目简介含中文"],
+    financeSignals: ["基金", "量化"],
     matchReasons: ["Apache-2.0 开源许可证", "Python 项目", "近 12 个月有更新", "发现中文公开信息"],
   },
 ];
+
+const platformOptions = [
+  ["github", "GitHub"],
+  ["gitlab", "GitLab"],
+  ["codeberg", "Codeberg"],
+  ["gitee", "Gitee"],
+  ["juejin", "稀土掘金"],
+  ["csdn", "CSDN"],
+] as const;
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -67,9 +86,11 @@ function formatDate(value: string) {
 }
 
 export function SearchClient() {
-  const [keywords, setKeywords] = useState("agent MCP LLM");
-  const [platform, setPlatform] = useState("all");
-  const [language, setLanguage] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [platforms, setPlatforms] = useState<string[]>(
+    platformOptions.map(([value]) => value),
+  );
+  const [languages, setLanguages] = useState<string[]>(["TypeScript", "Python"]);
   const [activeWithin, setActiveWithin] = useState("12");
   const [chineseOnly, setChineseOnly] = useState(false);
   const [sort, setSort] = useState("updated");
@@ -77,9 +98,29 @@ export function SearchClient() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const blogQuery = encodeURIComponent(
+    `${keywords.trim() || "AI 量化"} 金融 投资 开源`,
+  );
 
-  async function search(event: FormEvent) {
-    event.preventDefault();
+  function toggleLanguage(language: string) {
+    setLanguages((current) =>
+      current.includes(language)
+        ? current.filter((item) => item !== language)
+        : [...current, language],
+    );
+  }
+
+  function togglePlatform(platform: string) {
+    setPlatforms((current) =>
+      current.includes(platform)
+        ? current.filter((item) => item !== platform)
+        : [...current, platform],
+    );
+  }
+
+  async function runSearch(targetPage: number, append: boolean) {
     setError("");
     setLoading(true);
     try {
@@ -88,22 +129,38 @@ export function SearchClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           keywords,
-          platform,
-          language,
+          platforms,
+          languages,
           activeWithin: Number(activeWithin),
           chineseOnly,
           sort,
+          page: targetPage,
         }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "搜索失败，请稍后重试。");
-      setResults(payload.results);
+      setResults((current) =>
+        append
+          ? [
+              ...new Map(
+                [...current, ...payload.results].map((item: TalentResult) => [item.projectUrl, item]),
+              ).values(),
+            ]
+          : payload.results,
+      );
       setSearched(true);
+      setPage(targetPage);
+      setHasMore(Boolean(payload.meta?.hasMore));
     } catch (err) {
       setError(err instanceof Error ? err.message : "搜索失败，请稍后重试。");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function search(event: FormEvent) {
+    event.preventDefault();
+    await runSearch(1, false);
   }
 
   return (
@@ -128,7 +185,7 @@ export function SearchClient() {
         <div>
           <span className="section-kicker">Talent Discovery</span>
           <h1>先找到人，再审核人。</h1>
-          <p>从公开开源项目中搜索个人贡献者。组织、公司、机器人和无明确许可证的项目不会进入结果。</p>
+          <p>同时搜索代码平台和中文技术内容平台：底层默认检索基金、投顾、量化、财富管理、投资、FinTech、Portfolio 等金融主题。</p>
         </div>
 
         <form className="search-box" onSubmit={search}>
@@ -138,7 +195,7 @@ export function SearchClient() {
               <input
                 value={keywords}
                 onChange={(event) => setKeywords(event.target.value)}
-                placeholder="例如：MCP server、金融 AI、vLLM"
+                placeholder="可选：MCP、Agent、vLLM、React（留空则只按金融词库）"
               />
             </label>
             <button className="search-button" type="submit" disabled={loading}>
@@ -147,26 +204,41 @@ export function SearchClient() {
           </div>
 
           <div className="filter-row">
-            <label>
-              <span>平台</span>
-              <select value={platform} onChange={(event) => setPlatform(event.target.value)}>
-                <option value="all">GitHub + GitLab</option>
-                <option value="github">仅 GitHub</option>
-                <option value="gitlab">仅 GitLab</option>
-              </select>
-            </label>
-            <label>
-              <span>主要语言</span>
-              <select value={language} onChange={(event) => setLanguage(event.target.value)}>
-                <option value="">不限语言</option>
-                <option value="TypeScript">TypeScript</option>
-                <option value="Python">Python</option>
-                <option value="Java">Java</option>
-                <option value="Go">Go</option>
-                <option value="Rust">Rust</option>
-                <option value="JavaScript">JavaScript</option>
-              </select>
-            </label>
+            <div className="platform-field">
+              <span>平台（可多选）</span>
+              <details className="platform-multiselect">
+                <summary>
+                  {platforms.length === platformOptions.length
+                    ? "全部 6 个平台"
+                    : platforms.length
+                      ? `已选 ${platforms.length} 个平台`
+                      : "请选择平台"}
+                </summary>
+                <div className="platform-menu">
+                  <div className="platform-menu-actions">
+                    <button
+                      type="button"
+                      onClick={() => setPlatforms(platformOptions.map(([value]) => value))}
+                    >
+                      全选
+                    </button>
+                    <button type="button" onClick={() => setPlatforms([])}>
+                      清空
+                    </button>
+                  </div>
+                  {platformOptions.map(([value, label]) => (
+                    <label key={value}>
+                      <input
+                        type="checkbox"
+                        checked={platforms.includes(value)}
+                        onChange={() => togglePlatform(value)}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </details>
+            </div>
             <label>
               <span>最近活跃</span>
               <select value={activeWithin} onChange={(event) => setActiveWithin(event.target.value)}>
@@ -192,6 +264,61 @@ export function SearchClient() {
               <span>仅看有中文信息</span>
             </label>
           </div>
+          <div className="multi-filter">
+            <span>编程语言（可多选）</span>
+            <div>
+              {["TypeScript", "Python", "Java", "Go", "Rust", "JavaScript", "C++", "Kotlin"].map(
+                (language) => (
+                  <button
+                    type="button"
+                    className={languages.includes(language) ? "selected" : ""}
+                    onClick={() => toggleLanguage(language)}
+                    key={language}
+                  >
+                    {language}
+                  </button>
+                ),
+              )}
+              <button
+                type="button"
+                className={languages.length === 0 ? "selected" : ""}
+                onClick={() => setLanguages([])}
+              >
+                不限
+              </button>
+            </div>
+          </div>
+          <div className="finance-dictionary">
+            <span>金融底层词库</span>
+            <div>
+              {["基金 / Fund", "投顾 / Wealth", "量化 / Quant", "投资 / Investment", "回测 / Backtest", "FinTech"].map(
+                (item) => (
+                  <b key={item}>{item}</b>
+                ),
+              )}
+            </div>
+            <small>始终启用</small>
+          </div>
+          <div className="blog-sources">
+            <div>
+              <span>中文内容补充源</span>
+              <small>用于验证中文表达与个人技术沉淀，不替代开源项目证据</small>
+            </div>
+            <a
+              href={`https://juejin.cn/search?query=${blogQuery}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              稀土掘金搜索 ↗
+            </a>
+            <a
+              href={`https://so.csdn.net/so/search?q=${blogQuery}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              CSDN 搜索 ↗
+            </a>
+          </div>
           {error && <div className="form-error">{error}</div>}
         </form>
       </section>
@@ -204,7 +331,7 @@ export function SearchClient() {
           </div>
           <div className="result-rule">
             <span className="status-dot status-pass" />
-            已过滤组织、公司、Bot 与非开源项目
+            代码项目与个人技术作者分开标记
           </div>
         </div>
 
@@ -231,7 +358,12 @@ export function SearchClient() {
                         </span>
                       </div>
                     </div>
-                    {talent.chineseSignals.length > 0 && <b className="cn-badge">中文信息</b>}
+                    <div className="source-badges">
+                      <b className={talent.sourceType === "article" ? "article-badge" : "code-badge"}>
+                        {talent.sourceType === "article" ? "技术文章" : "开源项目"}
+                      </b>
+                      {talent.chineseSignals.length > 0 && <b className="cn-badge">中文信息</b>}
+                    </div>
                   </div>
 
                   <div className="project-block">
@@ -244,6 +376,11 @@ export function SearchClient() {
                       <span>★ {talent.stars}</span>
                       <span>{talent.license}</span>
                       <span>{formatDate(talent.updatedAt)} 更新</span>
+                    </div>
+                    <div className="finance-tags">
+                      {talent.financeSignals.map((signal) => (
+                        <b key={signal}>{signal}</b>
+                      ))}
                     </div>
                   </div>
 
@@ -267,10 +404,15 @@ export function SearchClient() {
                     </div>
                   </div>
 
-                  <div className="talent-actions">
+                  <div className={`talent-actions ${talent.blogUrl ? "has-blog" : ""}`}>
                     <a href={talent.profileUrl} target="_blank" rel="noreferrer">
                       查看用户
                     </a>
+                    {talent.blogUrl && (
+                      <a href={talent.blogUrl} target="_blank" rel="noreferrer">
+                        {talent.blogSource}博客
+                      </a>
+                    )}
                     <a className="audit-action" href={auditUrl}>
                       送去 AI 审核 →
                     </a>
@@ -287,6 +429,16 @@ export function SearchClient() {
         )}
 
         {!searched && <p className="sample-note">当前是页面效果示例，首次搜索后会显示真实公开结果。</p>}
+        {searched && hasMore && (
+          <button
+            className="load-more"
+            type="button"
+            disabled={loading}
+            onClick={() => runSearch(page + 1, true)}
+          >
+            {loading ? "正在加载…" : "加载更多候选人"}
+          </button>
+        )}
       </section>
 
       <footer>
