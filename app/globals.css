@@ -22,10 +22,15 @@
 
 html {
   scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
+  min-width: 320px;
+  min-height: 100%;
   margin: 0;
+  overflow-x: hidden;
   background:
     radial-gradient(circle at 82% 8%, rgba(8, 127, 91, 0.07), transparent 28rem),
     var(--paper);
@@ -44,6 +49,7 @@ textarea {
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 a {
@@ -54,7 +60,9 @@ a {
   max-width: 1180px;
   height: 76px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding:
+    0 max(24px, env(safe-area-inset-right))
+    0 max(24px, env(safe-area-inset-left));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -187,7 +195,15 @@ a {
   border-radius: 22px;
   background: rgba(255, 255, 255, 0.93);
   box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+}
+
+.screen-form.is-loading input,
+.screen-form.is-loading textarea,
+.screen-form.is-loading .config-toggle {
+  cursor: wait;
+  opacity: 0.68;
 }
 
 .form-heading {
@@ -249,6 +265,7 @@ select {
   outline: none;
   background: #fbfcfb;
   color: var(--ink);
+  -webkit-appearance: none;
   transition:
     border-color 0.2s,
     box-shadow 0.2s,
@@ -358,6 +375,8 @@ select:focus {
   cursor: pointer;
   font-size: 11px;
   list-style: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .platform-multiselect summary::-webkit-details-marker {
@@ -385,7 +404,7 @@ select:focus {
   z-index: 20;
   top: 46px;
   left: 0;
-  width: 210px;
+  width: min(210px, calc(100vw - 44px));
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -1086,6 +1105,10 @@ select:focus {
   font-weight: 800;
 }
 
+.audit-empty {
+  min-height: 270px;
+}
+
 .load-more {
   min-width: 180px;
   height: 42px;
@@ -1133,6 +1156,10 @@ textarea::placeholder {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.config-toggle:disabled {
+  cursor: wait;
 }
 
 .config-toggle > span {
@@ -1315,6 +1342,13 @@ textarea::placeholder {
   border-radius: 17px;
   background: white;
   box-shadow: 0 8px 30px rgba(23, 32, 29, 0.045);
+}
+
+.project-block a,
+.project-block p,
+.evidence small,
+.meta-grid b {
+  overflow-wrap: anywhere;
 }
 
 .result-main {
@@ -1691,6 +1725,9 @@ footer b {
 @media (max-width: 640px) {
   .topbar {
     height: 68px;
+    padding:
+      0 max(14px, env(safe-area-inset-right))
+      0 max(14px, env(safe-area-inset-left));
   }
 
   .header-note {
@@ -1698,7 +1735,10 @@ footer b {
   }
 
   .main-nav a {
+    min-height: 40px;
     padding: 6px 9px;
+    display: flex;
+    align-items: center;
   }
 
   .hero {
@@ -1714,6 +1754,32 @@ footer b {
     border-radius: 17px;
   }
 
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  .keyword-row input {
+    font-size: 16px;
+  }
+
+  input,
+  select,
+  .check-label {
+    min-height: 44px;
+  }
+
+  .config-toggle,
+  .multi-filter button,
+  .blog-sources > a {
+    min-height: 44px;
+  }
+
+  .config-toggle small {
+    display: none;
+  }
+
   .search-hero {
     padding: 38px 18px 32px;
   }
@@ -1723,11 +1789,19 @@ footer b {
   }
 
   .filter-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
   }
 
   .check-label {
-    grid-column: 1 / -1;
+    grid-column: auto;
+  }
+
+  .platform-menu {
+    width: 100%;
+  }
+
+  .platform-menu > label {
+    min-height: 42px;
   }
 
   .talent-actions.has-blog {
@@ -1770,6 +1844,12 @@ footer b {
   .policy-note {
     overflow-x: auto;
     white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .policy-note::-webkit-scrollbar {
+    display: none;
   }
 
   .result-main {
@@ -1807,6 +1887,12 @@ footer b {
     padding: 10px 18px;
     gap: 12px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .gate-strip::-webkit-scrollbar {
+    display: none;
   }
 
   .gate-item {
@@ -1830,9 +1916,39 @@ footer b {
   }
 
   footer {
-    padding: 24px 18px;
+    padding:
+      24px max(18px, env(safe-area-inset-right))
+      max(24px, env(safe-area-inset-bottom))
+      max(18px, env(safe-area-inset-left));
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 400px) {
+  .brand span {
+    display: none;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+  }
+
+  .main-nav a {
+    padding-inline: 8px;
+  }
+
+  .hero-copy h1 {
+    font-size: 35px;
+  }
+
+  .form-heading {
+    gap: 10px;
+  }
+
+  .step-pill {
+    white-space: nowrap;
   }
 }
 

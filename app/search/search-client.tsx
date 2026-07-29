@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 
 type TalentResult = {
   id: string;
@@ -50,7 +50,7 @@ export function SearchClient() {
   );
   const [languages, setLanguages] = useState<string[]>([]);
   const [activeWithin, setActiveWithin] = useState("12");
-  const [chineseOnly, setChineseOnly] = useState(false);
+  const [chineseOnly, setChineseOnly] = useState(true);
   const [sort, setSort] = useState("updated");
   const [results, setResults] = useState<TalentResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -58,6 +58,8 @@ export function SearchClient() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
+  const resultsRef = useRef<HTMLElement>(null);
+  const platformMenuRef = useRef<HTMLDetailsElement>(null);
   const blogQuery = encodeURIComponent(
     `${keywords.trim() || "AI 量化"} 金融 投资 开源`,
   );
@@ -81,6 +83,12 @@ export function SearchClient() {
   async function runSearch(targetPage: number, append: boolean) {
     setError("");
     setLoading(true);
+    if (platformMenuRef.current) platformMenuRef.current.open = false;
+    if (!append) {
+      requestAnimationFrame(() => {
+        resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
     try {
       const response = await fetch("/api/search", {
         method: "POST",
@@ -95,7 +103,13 @@ export function SearchClient() {
           page: targetPage,
         }),
       });
-      const payload = await response.json();
+      const responseText = await response.text();
+      let payload: any = {};
+      try {
+        payload = responseText ? JSON.parse(responseText) : {};
+      } catch {
+        throw new Error("搜索服务返回了无法识别的内容，请检查网络或代理配置。");
+      }
       if (!response.ok) throw new Error(payload.error || "搜索失败，请稍后重试。");
       setResults((current) =>
         append
@@ -162,14 +176,21 @@ export function SearchClient() {
               />
             </label>
             <button className="search-button" type="submit" disabled={loading}>
-              {loading ? <span className="spinner" /> : "搜索人才"}
+              {loading ? (
+                <>
+                  <span className="spinner" />
+                  搜索中
+                </>
+              ) : (
+                "搜索人才"
+              )}
             </button>
           </div>
 
           <div className="filter-row">
             <div className="platform-field">
               <span>平台（可多选）</span>
-              <details className="platform-multiselect">
+              <details className="platform-multiselect" ref={platformMenuRef}>
                 <summary>
                   {platforms.length === platformOptions.length
                     ? "全部 6 个平台"
@@ -291,11 +312,15 @@ export function SearchClient() {
               CSDN 搜索 ↗
             </a>
           </div>
-          {error && <div className="form-error">{error}</div>}
+          {error && (
+            <div className="form-error" role="alert">
+              {error}
+            </div>
+          )}
         </form>
       </section>
 
-      <section className="search-results">
+      <section className="search-results" ref={resultsRef}>
         {loading && (
           <div className="search-transition" role="status" aria-live="polite">
             <div className="transition-copy">

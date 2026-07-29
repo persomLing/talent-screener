@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type GateStatus = "pass" | "fail" | "pending";
 
@@ -33,81 +33,6 @@ type ScreeningResult = {
   evidence: Array<{ label: string; url: string }>;
 };
 
-const samples: ScreeningResult[] = [
-  {
-    id: "sample-1",
-    reviewedAt: "示例",
-    verdict: "recommended",
-    score: 88,
-    level: "S",
-    candidate: {
-      name: "林言",
-      username: "linyan-labs",
-      profileUrl: "https://github.com/",
-      projectUrl: "https://github.com/",
-      contact: "Profile 公开邮箱",
-      location: "上海（公开资料）",
-      chineseSignals: ["中文 README", "中文 Issue 讨论"],
-    },
-    gate: {
-      source: "pass",
-      individual: "pass",
-      originality: "pass",
-      reasons: ["个人账号证据充分", "开源许可证明确", "近 12 个月持续贡献"],
-    },
-    summary:
-      "具备完整 Agent 产品交付能力，能把模型调用、工具编排、前端体验与部署串成闭环；公开讨论中有清晰的技术取舍。",
-    highlights: ["MCP Server 原创项目", "一人完成前后端与部署", "中文技术表达清晰"],
-    risks: ["公开项目规模尚未验证高并发场景"],
-    dimensions: [
-      { label: "好奇心", score: 13, max: 15 },
-      { label: "技术品味", score: 17, max: 20 },
-      { label: "AI 杠杆", score: 24, max: 25 },
-      { label: "学习速度", score: 18, max: 20 },
-      { label: "泛化能力", score: 16, max: 20 },
-    ],
-    evidence: [
-      { label: "代表项目", url: "https://github.com/" },
-      { label: "个人主页", url: "https://github.com/" },
-    ],
-  },
-  {
-    id: "sample-2",
-    reviewedAt: "示例",
-    verdict: "watch",
-    score: 67,
-    level: "B",
-    candidate: {
-      name: "周可",
-      username: "zhouke-dev",
-      profileUrl: "https://gitlab.com/",
-      projectUrl: "https://gitlab.com/",
-      chineseSignals: ["项目文档含中文"],
-    },
-    gate: {
-      source: "pass",
-      individual: "pass",
-      originality: "pass",
-      reasons: ["自然人账号", "原创仓库可归因", "活动样本偏少"],
-    },
-    summary:
-      "工程基础扎实，近期开始进入 LLM 应用领域；已有可运行原型，但 AI 工作流沉淀与协作证据仍偏少。",
-    highlights: ["TypeScript 全栈", "项目可独立部署"],
-    risks: ["近一年公开活动仅 5 条", "缺少实质 PR/MR review 证据"],
-    dimensions: [
-      { label: "好奇心", score: 10, max: 15 },
-      { label: "技术品味", score: 14, max: 20 },
-      { label: "AI 杠杆", score: 13, max: 25 },
-      { label: "学习速度", score: 15, max: 20 },
-      { label: "泛化能力", score: 15, max: 20 },
-    ],
-    evidence: [
-      { label: "代表项目", url: "https://gitlab.com/" },
-      { label: "个人主页", url: "https://gitlab.com/" },
-    ],
-  },
-];
-
 const statusLabel: Record<GateStatus, string> = {
   pass: "通过",
   fail: "未通过",
@@ -123,6 +48,7 @@ function verdictLabel(verdict: ScreeningResult["verdict"]) {
 function ResultCard({ result }: { result: ScreeningResult }) {
   const [expanded, setExpanded] = useState(false);
   const verdictClass = `verdict verdict-${result.verdict}`;
+  const detailId = `audit-detail-${result.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
   return (
     <article className="result-card">
@@ -216,13 +142,19 @@ function ResultCard({ result }: { result: ScreeningResult }) {
         </div>
       </div>
 
-      <button className="detail-toggle" onClick={() => setExpanded(!expanded)}>
+      <button
+        className="detail-toggle"
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        aria-controls={detailId}
+      >
         {expanded ? "收起审核证据" : "查看评分与证据"}
         <span>{expanded ? "−" : "+"}</span>
       </button>
 
       {expanded && (
-        <div className="detail-panel">
+        <div className="detail-panel" id={detailId}>
           <div className="dimensions">
             {result.dimensions.map((dimension) => (
               <div className="dimension" key={dimension.label}>
@@ -269,9 +201,11 @@ export function ScreeningClient() {
   const [model, setModel] = useState("gpt-5.1");
   const [apiKey, setApiKey] = useState("");
   const [configOpen, setConfigOpen] = useState(false);
-  const [results, setResults] = useState<ScreeningResult[]>(samples);
+  const [results, setResults] = useState<ScreeningResult[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState("");
+  const resultsRef = useRef<HTMLElement>(null);
+  const apiKeyRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -300,6 +234,7 @@ export function ScreeningClient() {
     if (!apiKey.trim()) {
       setConfigOpen(true);
       setError("请在 AI 配置中填写 API Key 后再开始审核。");
+      requestAnimationFrame(() => apiKeyRef.current?.focus());
       return;
     }
 
@@ -315,11 +250,20 @@ export function ScreeningClient() {
           ai: { baseUrl: apiBase.trim(), model: model.trim(), apiKey: apiKey.trim() },
         }),
       });
-      const payload = await response.json();
+      const responseText = await response.text();
+      let payload: any = {};
+      try {
+        payload = responseText ? JSON.parse(responseText) : {};
+      } catch {
+        throw new Error("审核服务返回了无法识别的内容，请检查接口地址或代理配置。");
+      }
       if (!response.ok) throw new Error(payload.error || "审核失败，请稍后重试。");
-      setResults((current) => [payload.result, ...current.filter((item) => !item.id.startsWith("sample-"))]);
+      setResults((current) => [payload.result, ...current]);
       setProjectUrl("");
       setProfileUrl("");
+      requestAnimationFrame(() => {
+        resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "审核失败，请稍后重试。");
       setStatus("error");
@@ -357,7 +301,11 @@ export function ScreeningClient() {
           <p>审核来源、自然人身份、原创贡献与活跃度，再给出有证据的 AI 中文评价。</p>
         </div>
 
-        <form className="screen-form" onSubmit={submit}>
+        <form
+          className={`screen-form ${status === "loading" ? "is-loading" : ""}`}
+          onSubmit={submit}
+          aria-busy={status === "loading"}
+        >
           <div className="form-heading">
             <div>
               <span>开始一次审核</span>
@@ -371,9 +319,14 @@ export function ScreeningClient() {
             <input
               type="url"
               value={projectUrl}
-              onChange={(event) => setProjectUrl(event.target.value)}
+              onChange={(event) => {
+                setProjectUrl(event.target.value);
+                if (error) setError("");
+              }}
               placeholder="GitHub / GitLab / Codeberg / Gitee 项目，或掘金 / CSDN文章"
               autoComplete="url"
+              inputMode="url"
+              disabled={status === "loading"}
             />
           </label>
 
@@ -382,9 +335,14 @@ export function ScreeningClient() {
             <input
               type="url"
               value={profileUrl}
-              onChange={(event) => setProfileUrl(event.target.value)}
+              onChange={(event) => {
+                setProfileUrl(event.target.value);
+                if (error) setError("");
+              }}
               placeholder="https://github.com/username"
               autoComplete="url"
+              inputMode="url"
+              disabled={status === "loading"}
             />
           </label>
 
@@ -394,10 +352,18 @@ export function ScreeningClient() {
               value={requirements}
               onChange={(event) => setRequirements(event.target.value)}
               rows={2}
+              disabled={status === "loading"}
             />
           </label>
 
-          <button className="config-toggle" type="button" onClick={() => setConfigOpen(!configOpen)}>
+          <button
+            className="config-toggle"
+            type="button"
+            onClick={() => setConfigOpen(!configOpen)}
+            aria-expanded={configOpen}
+            aria-controls="ai-config-panel"
+            disabled={status === "loading"}
+          >
             <span>
               <i className={apiKey ? "configured" : ""} />
               AI 接口配置
@@ -407,24 +373,36 @@ export function ScreeningClient() {
           </button>
 
           {configOpen && (
-            <div className="config-panel">
+            <div className="config-panel" id="ai-config-panel">
               <label>
                 <span>接口地址</span>
-                <input value={apiBase} onChange={(event) => setApiBase(event.target.value)} />
+                <input
+                  type="url"
+                  inputMode="url"
+                  value={apiBase}
+                  onChange={(event) => setApiBase(event.target.value)}
+                  disabled={status === "loading"}
+                />
               </label>
               <div className="config-row">
                 <label>
                   <span>模型</span>
-                  <input value={model} onChange={(event) => setModel(event.target.value)} />
+                  <input
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                    disabled={status === "loading"}
+                  />
                 </label>
                 <label>
                   <span>API Key</span>
                   <input
                     type="password"
+                    ref={apiKeyRef}
                     value={apiKey}
                     onChange={(event) => setApiKey(event.target.value)}
                     placeholder="sk-…"
                     autoComplete="off"
+                    disabled={status === "loading"}
                   />
                 </label>
               </div>
@@ -432,7 +410,11 @@ export function ScreeningClient() {
             </div>
           )}
 
-          {error && <div className="form-error">{error}</div>}
+          {error && (
+            <div className="form-error" role="alert">
+              {error}
+            </div>
+          )}
 
           <button className="primary-button" type="submit" disabled={status === "loading"}>
             {status === "loading" ? (
@@ -450,7 +432,7 @@ export function ScreeningClient() {
         </form>
       </section>
 
-      <section className="results-section">
+      <section className="results-section" ref={resultsRef}>
         <div className="results-head">
           <div>
             <span className="section-kicker">审核结果</span>
@@ -480,13 +462,19 @@ export function ScreeningClient() {
           <b>AI 能力评价</b>
         </div>
 
-        <div className="result-list">
-          {results.map((result) => (
-            <ResultCard result={result} key={result.id} />
-          ))}
-        </div>
-        {results.some((item) => item.id.startsWith("sample-")) && (
-          <p className="sample-note">当前展示为效果示例；完成首次审核后，示例会自动隐藏。</p>
+        {results.length ? (
+          <div className="result-list">
+            {results.map((result) => (
+              <ResultCard result={result} key={result.id} />
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state audit-empty">
+            <i aria-hidden="true" />
+            <b>还没有审核记录</b>
+            <span>填写项目地址并配置 AI 接口后，审核结果会显示在这里。</span>
+            <small>结论将附带评分、风险与可复核证据</small>
+          </div>
         )}
       </section>
 
