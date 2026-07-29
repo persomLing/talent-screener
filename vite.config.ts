@@ -23,6 +23,14 @@ export default defineConfig(async () => {
   return {
     server: {
       allowedHosts: ["frp-use.com"],
+      // The public FRP tunnel does not reliably proxy Vite's development
+      // WebSocket. Disable it so external clients never load a broken HMR
+      // channel or the resulting error overlay.
+      hmr: false,
+      ws: false,
+      // Keep the tunnel target deterministic instead of silently moving to
+      // 3001/3002 when an old development process is still running.
+      strictPort: true,
       ...(isCodexSeatbeltSandbox
         ? { watch: { useFsEvents: false, usePolling: true } }
         : {}),
