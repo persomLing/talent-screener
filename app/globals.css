@@ -272,6 +272,18 @@ select {
     background 0.2s;
 }
 
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  flex: 0 0 16px;
+  border-radius: 4px;
+  -webkit-appearance: checkbox;
+  appearance: auto;
+  accent-color: var(--green);
+}
+
 input {
   height: 44px;
   padding: 0 13px;
@@ -431,6 +443,8 @@ select:focus {
 .platform-menu input {
   width: 14px;
   height: 14px;
+  min-height: 14px;
+  flex-basis: 14px;
   accent-color: var(--green);
 }
 
@@ -621,8 +635,9 @@ select:focus {
 }
 
 .check-label input {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
   accent-color: var(--green);
 }
 
@@ -1764,7 +1779,7 @@ footer b {
     font-size: 16px;
   }
 
-  input,
+  input:not([type="checkbox"]),
   select,
   .check-label {
     min-height: 44px;
