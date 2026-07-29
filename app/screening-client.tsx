@@ -33,6 +33,8 @@ type ScreeningResult = {
   evidence: Array<{ label: string; url: string }>;
 };
 
+const AUDIT_CACHE_KEY = "talent-screener:audit:v1";
+
 const statusLabel: Record<GateStatus, string> = {
   pass: "通过",
   fail: "未通过",
@@ -204,16 +206,61 @@ export function ScreeningClient() {
   const [results, setResults] = useState<ScreeningResult[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState("");
+  const [cacheReady, setCacheReady] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
   const apiKeyRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    try {
+      const cached = window.localStorage.getItem(AUDIT_CACHE_KEY);
+      if (cached) {
+        const value = JSON.parse(cached);
+        if (typeof value.projectUrl === "string") setProjectUrl(value.projectUrl);
+        if (typeof value.profileUrl === "string") setProfileUrl(value.profileUrl);
+        if (typeof value.requirements === "string") setRequirements(value.requirements);
+        if (typeof value.apiBase === "string") setApiBase(value.apiBase);
+        if (typeof value.model === "string") setModel(value.model);
+        if (typeof value.configOpen === "boolean") setConfigOpen(value.configOpen);
+        if (Array.isArray(value.results)) setResults(value.results);
+      }
+    } catch {
+      window.localStorage.removeItem(AUDIT_CACHE_KEY);
+    }
+
     const params = new URLSearchParams(window.location.search);
-    const project = params.get("project");
-    const profile = params.get("profile");
-    if (project) setProjectUrl(project);
-    if (profile) setProfileUrl(profile);
+    if (params.has("project")) setProjectUrl(params.get("project") || "");
+    if (params.has("profile")) setProfileUrl(params.get("profile") || "");
+    setCacheReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!cacheReady) return;
+    try {
+      window.localStorage.setItem(
+        AUDIT_CACHE_KEY,
+        JSON.stringify({
+          projectUrl,
+          profileUrl,
+          requirements,
+          apiBase,
+          model,
+          configOpen,
+          results: results.slice(0, 50),
+        }),
+      );
+    } catch {
+      // API Key 从不缓存；其余审核数据超出容量时仅影响持久化。
+    }
+  }, [
+    apiBase,
+    cacheReady,
+    configOpen,
+    model,
+    profileUrl,
+    projectUrl,
+    requirements,
+    results,
+  ]);
 
   const counts = useMemo(
     () => ({
@@ -275,7 +322,7 @@ export function ScreeningClient() {
   return (
     <main>
       <header className="topbar">
-        <a className="brand brand-link" href="/">
+        <a className="brand brand-link" href="/search">
           <div className="brand-mark">源</div>
           <div>
             <b>开源人才筛选台</b>
@@ -284,7 +331,7 @@ export function ScreeningClient() {
         </a>
         <nav className="main-nav" aria-label="主导航">
           <a href="/search">人才搜索</a>
-          <a className="active" href="/">
+          <a className="active" href="/audit">
             AI 审核
           </a>
         </nav>

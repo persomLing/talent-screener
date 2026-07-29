@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 type TalentResult = {
   id: string;
@@ -35,6 +35,8 @@ const platformOptions = [
   ["csdn", "CSDN"],
 ] as const;
 
+const SEARCH_CACHE_KEY = "talent-screener:search:v1";
+
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
     year: "numeric",
@@ -58,11 +60,70 @@ export function SearchClient() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
+  const [cacheReady, setCacheReady] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
   const platformMenuRef = useRef<HTMLDetailsElement>(null);
   const blogQuery = encodeURIComponent(
     `${keywords.trim() || "AI 量化"} 金融 投资 开源`,
   );
+
+  useEffect(() => {
+    try {
+      const cached = window.localStorage.getItem(SEARCH_CACHE_KEY);
+      if (cached) {
+        const value = JSON.parse(cached);
+        if (typeof value.keywords === "string") setKeywords(value.keywords);
+        if (Array.isArray(value.platforms)) setPlatforms(value.platforms);
+        if (Array.isArray(value.languages)) setLanguages(value.languages);
+        if (typeof value.activeWithin === "string") setActiveWithin(value.activeWithin);
+        if (typeof value.chineseOnly === "boolean") setChineseOnly(value.chineseOnly);
+        if (typeof value.sort === "string") setSort(value.sort);
+        if (Array.isArray(value.results)) setResults(value.results);
+        if (typeof value.searched === "boolean") setSearched(value.searched);
+        if (Number.isFinite(value.page)) setPage(value.page);
+        if (typeof value.hasMore === "boolean") setHasMore(value.hasMore);
+      }
+    } catch {
+      window.localStorage.removeItem(SEARCH_CACHE_KEY);
+    } finally {
+      setCacheReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!cacheReady) return;
+    try {
+      window.localStorage.setItem(
+        SEARCH_CACHE_KEY,
+        JSON.stringify({
+          keywords,
+          platforms,
+          languages,
+          activeWithin,
+          chineseOnly,
+          sort,
+          results: results.slice(0, 120),
+          searched,
+          page,
+          hasMore,
+        }),
+      );
+    } catch {
+      // 搜索仍可继续使用，只是不保留超出浏览器容量的数据。
+    }
+  }, [
+    activeWithin,
+    cacheReady,
+    chineseOnly,
+    hasMore,
+    keywords,
+    languages,
+    page,
+    platforms,
+    results,
+    searched,
+    sort,
+  ]);
 
   function toggleLanguage(language: string) {
     setLanguages((current) =>
@@ -138,7 +199,7 @@ export function SearchClient() {
   return (
     <main>
       <header className="topbar">
-        <a className="brand brand-link" href="/">
+        <a className="brand brand-link" href="/search">
           <div className="brand-mark">源</div>
           <div>
             <b>开源人才筛选台</b>
@@ -149,7 +210,7 @@ export function SearchClient() {
           <a className="active" href="/search">
             人才搜索
           </a>
-          <a href="/">AI 审核</a>
+          <a href="/audit">AI 审核</a>
         </nav>
       </header>
 
@@ -356,7 +417,7 @@ export function SearchClient() {
         {results.length ? (
           <div className="talent-grid">
             {results.map((talent) => {
-              const auditUrl = `/?project=${encodeURIComponent(talent.projectUrl)}&profile=${encodeURIComponent(talent.profileUrl)}`;
+              const auditUrl = `/audit?project=${encodeURIComponent(talent.projectUrl)}&profile=${encodeURIComponent(talent.profileUrl)}`;
               return (
                 <article className="talent-card" key={talent.id}>
                   <div className="talent-top">
@@ -470,7 +531,7 @@ export function SearchClient() {
 
       <footer>
         <span>搜索只负责发现个人贡献者，最终是否入库以 AI 审核页的证据结论为准。</span>
-        <a href="/">进入 AI 审核 →</a>
+        <a href="/audit">进入 AI 审核 →</a>
       </footer>
     </main>
   );
