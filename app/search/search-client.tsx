@@ -26,48 +26,6 @@ type TalentResult = {
   matchReasons: string[];
 };
 
-const examples: TalentResult[] = [
-  {
-    id: "example-search-1",
-    platform: "GitHub",
-    sourceType: "code",
-    name: "陈墨",
-    username: "chenmo-agent",
-    profileUrl: "https://github.com/",
-    blogUrl: "https://juejin.cn/",
-    blogSource: "稀土掘金",
-    projectName: "chenmo-agent/context-workbench",
-    projectUrl: "https://github.com/",
-    description: "面向长任务 Agent 的上下文整理与工具编排工作台。",
-    location: "杭州",
-    language: "TypeScript",
-    stars: 286,
-    updatedAt: new Date().toISOString(),
-    license: "MIT",
-    chineseSignals: ["项目简介含中文", "个人简介含中文"],
-    financeSignals: ["财富管理", "Investment"],
-    matchReasons: ["MIT 开源许可证", "TypeScript 主要项目", "近 12 个月有更新", "发现中文公开信息"],
-  },
-  {
-    id: "example-search-2",
-    platform: "GitLab",
-    sourceType: "code",
-    name: "方舟",
-    username: "fangzhou-labs",
-    profileUrl: "https://gitlab.com/",
-    projectName: "fangzhou-labs/local-rag",
-    projectUrl: "https://gitlab.com/",
-    description: "轻量、可私有部署的知识检索服务，包含评测和部署脚本。",
-    language: "Python",
-    stars: 94,
-    updatedAt: new Date(Date.now() - 8 * 86400000).toISOString(),
-    license: "Apache-2.0",
-    chineseSignals: ["项目简介含中文"],
-    financeSignals: ["基金", "量化"],
-    matchReasons: ["Apache-2.0 开源许可证", "Python 项目", "近 12 个月有更新", "发现中文公开信息"],
-  },
-];
-
 const platformOptions = [
   ["github", "GitHub"],
   ["gitlab", "GitLab"],
@@ -94,7 +52,7 @@ export function SearchClient() {
   const [activeWithin, setActiveWithin] = useState("12");
   const [chineseOnly, setChineseOnly] = useState(false);
   const [sort, setSort] = useState("updated");
-  const [results, setResults] = useState<TalentResult[]>(examples);
+  const [results, setResults] = useState<TalentResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
@@ -362,7 +320,7 @@ export function SearchClient() {
         <div className="search-results-head">
           <div>
             <span className="section-kicker">个人贡献者</span>
-            <h2>{searched ? `找到 ${results.length} 位候选人` : "搜索结果预览"}</h2>
+            <h2>{searched ? `找到 ${results.length} 位候选人` : "等待开始搜索"}</h2>
           </div>
           <div className="result-rule">
             <span className="status-dot status-pass" />
@@ -457,13 +415,22 @@ export function SearchClient() {
             })}
           </div>
         ) : (
-          <div className="empty-state">
-            <b>没有找到符合全部条件的个人贡献者</b>
-            <span>可以放宽中文信息、语言或活跃时间条件后重试。</span>
+          <div className={`empty-state ${searched ? "no-results" : "ready-to-search"}`}>
+            <i aria-hidden="true" />
+            <b>
+              {searched
+                ? "没有找到符合当前条件的人才"
+                : "设置筛选条件，开始发现人才"}
+            </b>
+            <span>
+              {searched
+                ? "可以放宽中文信息、编程语言或活跃时间后重新搜索。"
+                : "将从 GitHub、GitLab、Codeberg、Gitee、稀土掘金和 CSDN 检索公开信息。"}
+            </span>
+            {!searched && <small>金融底层词库始终启用</small>}
           </div>
         )}
 
-        {!searched && <p className="sample-note">当前是页面效果示例，首次搜索后会显示真实公开结果。</p>}
         {searched && hasMore && (
           <button
             className="load-more"
