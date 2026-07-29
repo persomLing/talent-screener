@@ -26,6 +26,15 @@ type TalentResult = {
   matchReasons: string[];
 };
 
+type SearchCriteria = {
+  keywords: string;
+  platforms: string[];
+  languages: string[];
+  activeWithin: string;
+  chineseOnly: boolean;
+  sort: string;
+};
+
 const platformOptions = [
   ["github", "GitHub"],
   ["gitlab", "GitLab"],
@@ -45,6 +54,14 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function criteriaSignature(criteria: SearchCriteria) {
+  return JSON.stringify({
+    ...criteria,
+    platforms: [...criteria.platforms].sort(),
+    languages: [...criteria.languages].sort(),
+  });
+}
+
 export function SearchClient() {
   const [keywords, setKeywords] = useState("");
   const [platforms, setPlatforms] = useState<string[]>(
@@ -60,6 +77,8 @@ export function SearchClient() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
+  const [lastSubmittedCriteria, setLastSubmittedCriteria] = useState<SearchCriteria | null>(null);
+  const [resultPlatforms, setResultPlatforms] = useState<TalentResult["platform"][]>([]);
   const [cacheReady, setCacheReady] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
   const platformMenuRef = useRef<HTMLDetailsElement>(null);
@@ -82,6 +101,7 @@ export function SearchClient() {
         if (typeof value.searched === "boolean") setSearched(value.searched);
         if (Number.isFinite(value.page)) setPage(value.page);
         if (typeof value.hasMore === "boolean") setHasMore(value.hasMore);
+        if (value.lastSubmittedCriteria) setLastSubmittedCriteria(value.lastSubmittedCriteria);
       }
     } catch {
       window.localStorage.removeItem(SEARCH_CACHE_KEY);
@@ -106,6 +126,7 @@ export function SearchClient() {
           searched,
           page,
           hasMore,
+          lastSubmittedCriteria,
         }),
       );
     } catch {
@@ -118,6 +139,7 @@ export function SearchClient() {
     hasMore,
     keywords,
     languages,
+    lastSubmittedCriteria,
     page,
     platforms,
     results,
@@ -141,7 +163,41 @@ export function SearchClient() {
     );
   }
 
+  const draftCriteria: SearchCriteria = {
+    keywords,
+    platforms,
+    languages,
+    activeWithin,
+    chineseOnly,
+    sort,
+  };
+  const criteriaDirty =
+    searched &&
+    lastSubmittedCriteria !== null &&
+    criteriaSignature(draftCriteria) !== criteriaSignature(lastSubmittedCriteria);
+  const availableResultPlatforms = [
+    ...new Set(results.map((talent) => talent.platform)),
+  ];
+  const visibleResults = resultPlatforms.length
+    ? results.filter((talent) => resultPlatforms.includes(talent.platform))
+    : results;
+
+  function toggleResultPlatform(platform: TalentResult["platform"]) {
+    setResultPlatforms((current) =>
+      current.includes(platform)
+        ? current.filter((item) => item !== platform)
+        : [...current, platform],
+    );
+  }
+
   async function runSearch(targetPage: number, append: boolean) {
+    const criteria = append
+      ? lastSubmittedCriteria ?? draftCriteria
+      : draftCriteria;
+    if (!criteria.platforms.length) {
+      setError("请至少选择一个搜索平台。");
+      return;
+    }
     setError("");
     setLoading(true);
     if (platformMenuRef.current) platformMenuRef.current.open = false;
@@ -155,12 +211,8 @@ export function SearchClient() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          keywords,
-          platforms,
-          languages,
-          activeWithin: Number(activeWithin),
-          chineseOnly,
-          sort,
+          ...criteria,
+          activeWithin: Number(criteria.activeWithin),
           page: targetPage,
         }),
       });
@@ -181,6 +233,10 @@ export function SearchClient() {
             ]
           : payload.results,
       );
+      if (!append) {
+        setLastSubmittedCriteria(criteria);
+        setResultPlatforms([]);
+      }
       setSearched(true);
       setPage(targetPage);
       setHasMore(Boolean(payload.meta?.hasMore));
@@ -236,16 +292,6 @@ export function SearchClient() {
                 placeholder="可选：MCP、Agent、vLLM、React（留空则只按金融词库）"
               />
             </label>
-            <button className="search-button" type="submit" disabled={loading}>
-              {loading ? (
-                <>
-                  <span className="spinner" />
-                  搜索中
-                </>
-              ) : (
-                "搜索人才"
-              )}
-            </button>
           </div>
 
           <div className="filter-row">
@@ -378,6 +424,32 @@ export function SearchClient() {
               {error}
             </div>
           )}
+          <div className="search-actions">
+            <div className={`search-action-note ${criteriaDirty ? "changed" : ""}`}>
+              <b>
+                {criteriaDirty
+                  ? "筛选条件已修改"
+                  : searched
+                    ? "当前显示上一次搜索结果"
+                    : "准备好后再发起查询"}
+              </b>
+              <span>
+                {criteriaDirty
+                  ? "修改不会自动查询，点击“搜索人才”后才会替换当前结果。"
+                  : "只有点击“搜索人才”才会请求平台数据。"}
+              </span>
+            </div>
+            <button className="search-button" type="submit" disabled={loading}>
+              {loading ? (
+                <>
+                  <span className="spinner" />
+                  搜索中
+                </>
+              ) : (
+                "搜索人才"
+              )}
+            </button>
+          </div>
         </form>
       </section>
 
@@ -406,7 +478,13 @@ export function SearchClient() {
         <div className="search-results-head">
           <div>
             <span className="section-kicker">个人贡献者</span>
-            <h2>{searched ? `找到 ${results.length} 位候选人` : "等待开始搜索"}</h2>
+            <h2>
+              {searched
+                ? resultPlatforms.length
+                  ? `显示 ${visibleResults.length} / ${results.length} 位候选人`
+                  : `找到 ${results.length} 位候选人`
+                : "等待开始搜索"}
+            </h2>
           </div>
           <div className="result-rule">
             <span className="status-dot status-pass" />
@@ -414,9 +492,41 @@ export function SearchClient() {
           </div>
         </div>
 
+        {results.length > 0 && (
+          <div className="result-platform-filter">
+            <div>
+              <b>按结果平台筛选</b>
+              <span>仅筛选当前结果，不会重新请求数据</span>
+            </div>
+            <div className="result-platform-options" role="group" aria-label="按结果平台筛选">
+              <button
+                type="button"
+                className={resultPlatforms.length === 0 ? "selected" : ""}
+                onClick={() => setResultPlatforms([])}
+              >
+                全部 <span>{results.length}</span>
+              </button>
+              {availableResultPlatforms.map((platform) => (
+                <button
+                  type="button"
+                  className={resultPlatforms.includes(platform) ? "selected" : ""}
+                  aria-pressed={resultPlatforms.includes(platform)}
+                  onClick={() => toggleResultPlatform(platform)}
+                  key={platform}
+                >
+                  {platform}
+                  <span>
+                    {results.filter((talent) => talent.platform === platform).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {results.length ? (
           <div className="talent-grid">
-            {results.map((talent) => {
+            {visibleResults.map((talent) => {
               const auditUrl = `/audit?project=${encodeURIComponent(talent.projectUrl)}&profile=${encodeURIComponent(talent.profileUrl)}`;
               return (
                 <article className="talent-card" key={talent.id}>
