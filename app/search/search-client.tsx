@@ -79,9 +79,10 @@ export function SearchClient() {
   const [hasMore, setHasMore] = useState(false);
   const [lastSubmittedCriteria, setLastSubmittedCriteria] = useState<SearchCriteria | null>(null);
   const [resultPlatforms, setResultPlatforms] = useState<TalentResult["platform"][]>([]);
+  const [platformMenuOpen, setPlatformMenuOpen] = useState(false);
   const [cacheReady, setCacheReady] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
-  const platformMenuRef = useRef<HTMLDetailsElement>(null);
+  const platformMenuRef = useRef<HTMLDivElement>(null);
   const blogQuery = encodeURIComponent(
     `${keywords.trim() || "AI 量化"} 金融 投资 开源`,
   );
@@ -147,6 +148,30 @@ export function SearchClient() {
     sort,
   ]);
 
+  useEffect(() => {
+    if (!platformMenuOpen) return;
+
+    function closeOnOutsideClick(event: PointerEvent) {
+      if (
+        platformMenuRef.current &&
+        !platformMenuRef.current.contains(event.target as Node)
+      ) {
+        setPlatformMenuOpen(false);
+      }
+    }
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setPlatformMenuOpen(false);
+    }
+
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [platformMenuOpen]);
+
   function toggleLanguage(language: string) {
     setLanguages((current) =>
       current.includes(language)
@@ -200,7 +225,7 @@ export function SearchClient() {
     }
     setError("");
     setLoading(true);
-    if (platformMenuRef.current) platformMenuRef.current.open = false;
+    setPlatformMenuOpen(false);
     if (!append) {
       requestAnimationFrame(() => {
         resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -297,40 +322,86 @@ export function SearchClient() {
           <div className="filter-row">
             <div className="platform-field">
               <span>平台（可多选）</span>
-              <details className="platform-multiselect" ref={platformMenuRef}>
-                <summary>
-                  {platforms.length === platformOptions.length
-                    ? "全部 6 个平台"
-                    : platforms.length
-                      ? `已选 ${platforms.length} 个平台`
-                      : "请选择平台"}
-                </summary>
-                <div className="platform-menu">
-                  <div className="platform-menu-actions">
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => setPlatforms(platformOptions.map(([value]) => value))}
-                    >
-                      全选
-                    </button>
-                    <button type="button" disabled={loading} onClick={() => setPlatforms([])}>
-                      清空
-                    </button>
-                  </div>
-                  {platformOptions.map(([value, label]) => (
-                    <label key={value}>
-                      <input
-                        type="checkbox"
-                        checked={platforms.includes(value)}
+              <div
+                className={`platform-multiselect ${platformMenuOpen ? "is-open" : ""}`}
+                ref={platformMenuRef}
+              >
+                <button
+                  className="platform-trigger"
+                  type="button"
+                  disabled={loading}
+                  aria-haspopup="dialog"
+                  aria-expanded={platformMenuOpen}
+                  onClick={() => setPlatformMenuOpen((current) => !current)}
+                >
+                  <span>
+                    {platforms.length === platformOptions.length
+                      ? "全部平台"
+                      : platforms.length === 0
+                        ? "请选择平台"
+                        : platforms.length <= 2
+                          ? platformOptions
+                              .filter(([value]) => platforms.includes(value))
+                              .map(([, label]) => label)
+                              .join("、")
+                          : `已选 ${platforms.length} 个平台`}
+                  </span>
+                  {platforms.length > 0 && platforms.length < platformOptions.length && (
+                    <b>{platforms.length}</b>
+                  )}
+                  <i aria-hidden="true" />
+                </button>
+                {platformMenuOpen && (
+                  <div className="platform-menu" role="dialog" aria-label="选择搜索平台">
+                    <div className="platform-menu-head">
+                      <div>
+                        <b>选择搜索平台</b>
+                        <span>可同时选择多个来源</span>
+                      </div>
+                      <span>{platforms.length} / {platformOptions.length}</span>
+                    </div>
+                    <div className="platform-menu-actions">
+                      <button
+                        type="button"
                         disabled={loading}
-                        onChange={() => togglePlatform(value)}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-              </details>
+                        onClick={() => setPlatforms(platformOptions.map(([value]) => value))}
+                      >
+                        全选
+                      </button>
+                      <button type="button" disabled={loading} onClick={() => setPlatforms([])}>
+                        清空
+                      </button>
+                    </div>
+                    <div className="platform-menu-list">
+                      {platformOptions.map(([value, label]) => {
+                        const selected = platforms.includes(value);
+                        return (
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            className={selected ? "selected" : ""}
+                            disabled={loading}
+                            onClick={() => togglePlatform(value)}
+                            key={value}
+                          >
+                            <span className="platform-check" aria-hidden="true">
+                              {selected ? "✓" : ""}
+                            </span>
+                            <span>{label}</span>
+                            <small>{selected ? "已选择" : "点击选择"}</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="platform-menu-foot">
+                      <span>选择后不会立即搜索</span>
+                      <button type="button" onClick={() => setPlatformMenuOpen(false)}>
+                        完成
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
             <label>
               <span>最近活跃</span>
