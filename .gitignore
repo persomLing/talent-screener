@@ -43,3 +43,15 @@ next-env.d.ts
 /outputs/
 /work/
 /.runtime/
+
+# generated release and portable packages
+/release/
+/releases/
+/portable/
+/artifacts/
+*.zip
+*.7z
+*.rar
+*.tgz
+*.exe
+*.msi
