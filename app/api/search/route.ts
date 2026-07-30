@@ -190,6 +190,27 @@ function articleQueries(keywords: string) {
     : ["金融 AI", "量化 投资", "基金 投顾"];
 }
 
+function technicalArticleQuality(title: string, description: string) {
+  const text = `${title} ${description}`;
+  const lowValueTitle =
+    /(一天一个开源项目|每日开源项目|新闻|资讯|快讯|早报|晚报|日报|周报|热点速递|行业动态|融资消息|正式发布|宣布推出|官方发布|重磅发布|开源项目推荐|项目盘点|新品速览)/i;
+  const aggregationSignals =
+    /(盘点|汇总|合集|速览|摘要|转载|搬运|精选|推荐榜|排行榜|本周|今日|最新消息)/gi;
+  const originalSignals =
+    /(实战|源码解析|代码实现|架构设计|技术选型|性能优化|踩坑|复盘|从零实现|完整代码|部署实践|测试策略|基准测试|原理分析|工程化|故障排查|数据处理)/gi;
+  const depthSignals =
+    /(源码|代码|架构|算法|接口|API|SDK|数据库|缓存|并发|性能|测试|部署|Docker|Kubernetes|Python|Java|Go\b|Rust|TypeScript|React|SQL|RAG|Agent|模型|训练|微调|回测|因子|策略)/gi;
+  const aggregationCount = new Set(text.match(aggregationSignals) || []).size;
+  const originalCount = new Set(text.match(originalSignals) || []).size;
+  const depthCount = new Set(text.match(depthSignals) || []).size;
+  const valuable =
+    !lowValueTitle.test(title) &&
+    !(aggregationCount >= 2 && originalCount === 0) &&
+    (originalCount >= 1 || depthCount >= 3);
+
+  return { valuable, originalCount, depthCount };
+}
+
 function financeSignals(...texts: Array<string | string[] | undefined>) {
   const haystack = texts
     .flatMap((item) => (Array.isArray(item) ? item : [item || ""]))
@@ -283,6 +304,19 @@ function dedupeProjects<T extends { projectUrl: string; profileUrl?: string }>(i
   return [
     ...new Map(
       items.map((item) => [`${item.profileUrl || "unknown"}::${item.projectUrl}`, item]),
+    ).values(),
+  ];
+}
+
+function dedupeTalentProfiles<T extends { profileUrl?: string; id: string }>(
+  items: T[],
+) {
+  return [
+    ...new Map(
+      items.map((item) => [
+        item.profileUrl?.replace(/\/+$/, "").toLowerCase() || item.id,
+        item,
+      ]),
     ).values(),
   ];
 }
@@ -637,11 +671,13 @@ async function searchJuejin(input: NormalizedInput): Promise<TalentResult[]> {
       const description = stripMarkup(article.brief_content || model.brief_content);
       const username = author.user_name || author.user_id;
       const finance = financeSignals(title, description, article.tag_ids);
+      const quality = technicalArticleQuality(title, description);
       if (
         !articleId ||
         !username ||
         !looksIndividual(author.user_name || username) ||
-        !finance.length
+        !finance.length ||
+        !quality.valuable
       ) {
         return null;
       }
@@ -671,8 +707,9 @@ async function searchJuejin(input: NormalizedInput): Promise<TalentResult[]> {
         matchReasons: [
           "稀土掘金个人作者",
           `金融信号：${finance.slice(0, 2).join("、")}`,
+          `技术深度信号：${quality.originalCount + quality.depthCount} 项`,
           `近 ${input.activeWithin} 个月发布`,
-          "需继续核验开源项目贡献",
+          "已过滤新闻搬运与项目推荐类内容",
         ],
       };
     })
@@ -698,7 +735,14 @@ async function searchCsdn(input: NormalizedInput): Promise<TalentResult[]> {
       const username = item.user_name || item.nickname || item.author;
       const articleUrl = item.url || item.article_url;
       const finance = financeSignals(title, description, item.tag);
-      if (!articleUrl || !username || !looksIndividual(username) || !finance.length) {
+      const quality = technicalArticleQuality(title, description);
+      if (
+        !articleUrl ||
+        !username ||
+        !looksIndividual(username) ||
+        !finance.length ||
+        !quality.valuable
+      ) {
         return null;
       }
       const updatedAt = normalizeArticleDate(
@@ -729,8 +773,9 @@ async function searchCsdn(input: NormalizedInput): Promise<TalentResult[]> {
         matchReasons: [
           "CSDN 个人作者",
           `金融信号：${finance.slice(0, 2).join("、")}`,
+          `技术深度信号：${quality.originalCount + quality.depthCount} 项`,
           `近 ${input.activeWithin} 个月发布`,
-          "需继续核验开源项目贡献",
+          "已过滤新闻搬运与低原创信息",
         ],
       };
     })
@@ -778,19 +823,20 @@ export async function POST(request: NextRequest) {
         ? firstFailure.reason
         : new Error("搜索失败。");
     }
-    const results = dedupeProjects(availableResults);
-    results.sort((a, b) =>
+    const rankedResults = dedupeProjects(availableResults);
+    rankedResults.sort((a, b) =>
       input.sort === "stars"
         ? b.stars - a.stars
         : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     );
+    const results = dedupeTalentProfiles(rankedResults);
 
     return NextResponse.json({
-      results: results.slice(0, 60),
+      results: results.slice(0, 6),
       meta: {
-        count: Math.min(results.length, 60),
+        count: Math.min(results.length, 6),
         page: input.page,
-        hasMore: input.page < 5 && results.length >= 8,
+        hasMore: input.page < 5 && results.length >= 6,
         platforms: [...new Set(results.map((item) => item.platform))],
         failedPlatforms: settled
           .map((item, index) => (item.status === "rejected" ? index : -1))

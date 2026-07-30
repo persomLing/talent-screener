@@ -7,6 +7,7 @@ type GateStatus = "pass" | "fail" | "pending";
 type ScreeningResult = {
   id: string;
   reviewedAt: string;
+  auditType?: "project" | "resume";
   verdict: "recommended" | "watch" | "reject";
   score: number;
   level: string;
@@ -14,8 +15,8 @@ type ScreeningResult = {
     name: string;
     username: string;
     avatarUrl?: string;
-    profileUrl: string;
-    projectUrl: string;
+    profileUrl?: string;
+    projectUrl?: string;
     contact?: string;
     location?: string;
     chineseSignals?: string[];
@@ -29,11 +30,43 @@ type ScreeningResult = {
   summary: string;
   highlights: string[];
   risks: string[];
-  dimensions: Array<{ label: string; score: number; max: number }>;
-  evidence: Array<{ label: string; url: string }>;
+  dimensions: Array<{ label: string; score: number; max: number; reason?: string }>;
+  evidence: Array<{ label: string; url?: string; detail?: string }>;
 };
 
+type ResumeFile = {
+  fileName: string;
+  mimeType: string;
+  size: number;
+  contentBase64: string;
+};
+
+type AuditRecordFilter = "all" | "project" | "resume" | "recommended";
+
 const AUDIT_CACHE_KEY = "talent-screener:audit:v1";
+const MAX_RESUME_BYTES = 5 * 1024 * 1024;
+const LEGACY_DEFAULT_REQUIREMENT =
+  "AI Native 产品工程师；优先 Agent、MCP、LLM 工程或金融科技交叉经验";
+const PROJECT_STANDARDS = [
+  ["项目价值", "15", "真实问题、目标用户与场景价值"],
+  ["技术实现", "15", "架构、技术选型与核心模块质量"],
+  ["工程完整度", "15", "功能闭环、测试、文档与部署"],
+  ["AI 与领域能力", "15", "AI 或金融能力是否真正落地"],
+  ["开源质量", "15", "许可证、README、复现与贡献友好度"],
+  ["维护与演进", "10", "版本迭代、问题修复与长期维护"],
+  ["问题解决", "10", "复杂问题拆解、权衡与边界处理"],
+  ["岗位潜力", "5", "仅依据公开作品判断适配方向"],
+] as const;
+const RESUME_STANDARDS = [
+  ["技术基础", "15", "语言、框架、系统设计与技术深度"],
+  ["AI 工程", "15", "LLM、Agent、MCP、评测与数据工程"],
+  ["经历可信度", "15", "时间线、角色、职责与证据一致性"],
+  ["交付成果", "15", "本人贡献、结果指标与交付闭环"],
+  ["问题解决", "10", "分析、权衡、排障与结果复盘"],
+  ["职业连续性", "10", "经历衔接、投入持续性与职责成长"],
+  ["学习成长", "10", "知识更新、跨域迁移与自我驱动"],
+  ["岗位匹配", "10", "目标岗位、金融场景与新增要求"],
+] as const;
 
 const statusLabel: Record<GateStatus, string> = {
   pass: "通过",
@@ -47,8 +80,52 @@ function verdictLabel(verdict: ScreeningResult["verdict"]) {
   return "不建议入库";
 }
 
+function resultIdentity(result: ScreeningResult) {
+  const sourceType =
+    result.auditType || (result.candidate.projectUrl ? "project" : "resume");
+  const profile = result.candidate.profileUrl
+    ?.trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  if (profile) return `${sourceType}:profile:${profile}`;
+
+  const project = result.candidate.projectUrl
+    ?.trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  if (project) return `${sourceType}:project:${project}`;
+
+  return `${sourceType}:candidate:${result.candidate.username.trim().toLowerCase()}|${result.candidate.name
+    .trim()
+    .toLowerCase()}`;
+}
+
+function dedupeResults(items: ScreeningResult[]) {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = resultIdentity(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function resultSourceType(result: ScreeningResult) {
+  return result.auditType ||
+    (result.candidate.projectUrl ? "project" : "resume");
+}
+
+function matchesRecordFilter(
+  result: ScreeningResult,
+  filter: AuditRecordFilter,
+) {
+  if (filter === "all") return true;
+  if (filter === "recommended") return result.verdict === "recommended";
+  return resultSourceType(result) === filter;
+}
+
 function ResultCard({ result }: { result: ScreeningResult }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const verdictClass = `verdict verdict-${result.verdict}`;
   const detailId = `audit-detail-${result.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
@@ -70,12 +147,19 @@ function ResultCard({ result }: { result: ScreeningResult }) {
               <span className="username">@{result.candidate.username}</span>
             </div>
             <div className="link-row">
-              <a href={result.candidate.projectUrl} target="_blank" rel="noreferrer">
-                项目地址 ↗
-              </a>
-              <a href={result.candidate.profileUrl} target="_blank" rel="noreferrer">
-                用户地址 ↗
-              </a>
+              {result.candidate.projectUrl && (
+                <a href={result.candidate.projectUrl} target="_blank" rel="noreferrer">
+                  项目地址 ↗
+                </a>
+              )}
+              {result.candidate.profileUrl && (
+                <a href={result.candidate.profileUrl} target="_blank" rel="noreferrer">
+                  用户地址 ↗
+                </a>
+              )}
+              {!result.candidate.projectUrl && !result.candidate.profileUrl && (
+                <span className="resume-source-label">简历初筛</span>
+              )}
             </div>
           </div>
         </div>
@@ -89,7 +173,7 @@ function ResultCard({ result }: { result: ScreeningResult }) {
 
       <div className="gate-strip">
         {[
-          ["公开来源", result.gate.source],
+          ["材料来源", result.gate.source],
           ["个人账号", result.gate.individual],
           ["原创产出", result.gate.originality],
         ].map(([label, status]) => (
@@ -116,12 +200,18 @@ function ResultCard({ result }: { result: ScreeningResult }) {
           ))}
         </div>
         <div>
-          <span className="tag-title">风险</span>
-          {result.risks.map((item) => (
-            <span className="tag tag-risk" key={item}>
-              {item}
+          <span className="tag-title">风险与待核验</span>
+          {result.risks.length ? (
+            result.risks.map((item) => (
+              <span className="tag tag-risk" key={item}>
+                {item}
+              </span>
+            ))
+          ) : (
+            <span className="tag tag-neutral">
+              暂无基于公开证据的明确风险
             </span>
-          ))}
+          )}
         </div>
       </div>
 
@@ -169,18 +259,27 @@ function ResultCard({ result }: { result: ScreeningResult }) {
                 <div className="bar">
                   <i style={{ width: `${(dimension.score / dimension.max) * 100}%` }} />
                 </div>
+                {dimension.reason && <p>{dimension.reason}</p>}
               </div>
             ))}
           </div>
           <div className="evidence">
             <span className="eyebrow">可复核证据</span>
-            {result.evidence.map((item) => (
-              <a href={item.url} target="_blank" rel="noreferrer" key={`${item.label}-${item.url}`}>
-                <span>{item.label}</span>
-                <small>{item.url}</small>
-                <b>↗</b>
-              </a>
-            ))}
+            {result.evidence.map((item) =>
+              item.url ? (
+                <a href={item.url} target="_blank" rel="noreferrer" key={`${item.label}-${item.url}`}>
+                  <span>{item.label}</span>
+                  <small>{item.url}</small>
+                  <b>↗</b>
+                </a>
+              ) : (
+                <div className="evidence-file" key={`${item.label}-${item.detail}`}>
+                  <span>{item.label}</span>
+                  <small>{item.detail}</small>
+                  <b>文件</b>
+                </div>
+              ),
+            )}
             <ul>
               {result.gate.reasons.map((reason) => (
                 <li key={reason}>{reason}</li>
@@ -194,42 +293,82 @@ function ResultCard({ result }: { result: ScreeningResult }) {
 }
 
 export function ScreeningClient() {
+  const [auditMode, setAuditMode] = useState<"project" | "resume">("project");
   const [projectUrl, setProjectUrl] = useState("");
   const [profileUrl, setProfileUrl] = useState("");
-  const [requirements, setRequirements] = useState(
-    "AI Native 产品工程师；优先 Agent、MCP、LLM 工程或金融科技交叉经验",
-  );
-  const [apiBase, setApiBase] = useState("https://api.openai.com/v1");
-  const [model, setModel] = useState("gpt-5.1");
+  const [requirements, setRequirements] = useState("");
+  const [resumeFile, setResumeFile] = useState<ResumeFile | null>(null);
+  const [resumeReading, setResumeReading] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [apiBase, setApiBase] = useState("https://api.deepseek.com");
+  const [model, setModel] = useState("deepseek-v4-flash");
   const [apiKey, setApiKey] = useState("");
+  const [showApiKey, setShowApiKey] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [results, setResults] = useState<ScreeningResult[]>([]);
+  const [activeResultId, setActiveResultId] = useState("");
+  const [auditRecordFilter, setAuditRecordFilter] =
+    useState<AuditRecordFilter>("all");
+  const [pendingDeleteId, setPendingDeleteId] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState("");
   const [cacheReady, setCacheReady] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
-  const apiKeyRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
       const cached = window.localStorage.getItem(AUDIT_CACHE_KEY);
       if (cached) {
         const value = JSON.parse(cached);
+        if (value.auditMode === "project" || value.auditMode === "resume") {
+          setAuditMode(value.auditMode);
+        }
         if (typeof value.projectUrl === "string") setProjectUrl(value.projectUrl);
         if (typeof value.profileUrl === "string") setProfileUrl(value.profileUrl);
-        if (typeof value.requirements === "string") setRequirements(value.requirements);
-        if (typeof value.apiBase === "string") setApiBase(value.apiBase);
-        if (typeof value.model === "string") setModel(value.model);
+        if (typeof value.requirements === "string") {
+          setRequirements(
+            value.requirements === LEGACY_DEFAULT_REQUIREMENT ? "" : value.requirements,
+          );
+        }
+        const cachedApiKey = typeof value.apiKey === "string" ? value.apiKey : "";
+        const isUnusedLegacyDefault =
+          !cachedApiKey &&
+          value.apiBase === "https://api.openai.com/v1" &&
+          value.model === "gpt-5.1";
+        if (!isUnusedLegacyDefault && typeof value.apiBase === "string") {
+          setApiBase(value.apiBase);
+        }
+        if (!isUnusedLegacyDefault && typeof value.model === "string") {
+          setModel(value.model);
+        }
+        setApiKey(cachedApiKey);
         if (typeof value.configOpen === "boolean") setConfigOpen(value.configOpen);
-        if (Array.isArray(value.results)) setResults(value.results);
+        if (Array.isArray(value.results)) {
+          const cachedResults = dedupeResults(value.results);
+          const cachedActiveId =
+            typeof value.activeResultId === "string" ? value.activeResultId : "";
+          setResults(cachedResults);
+          setActiveResultId(
+            cachedResults.some((item) => item.id === cachedActiveId)
+              ? cachedActiveId
+              : cachedResults[0]?.id || "",
+          );
+        }
       }
     } catch {
       window.localStorage.removeItem(AUDIT_CACHE_KEY);
     }
 
     const params = new URLSearchParams(window.location.search);
-    if (params.has("project")) setProjectUrl(params.get("project") || "");
-    if (params.has("profile")) setProfileUrl(params.get("profile") || "");
+    if (params.has("project")) {
+      setAuditMode("project");
+      setProjectUrl(params.get("project") || "");
+    }
+    if (params.has("profile")) {
+      setAuditMode("project");
+      setProfileUrl(params.get("profile") || "");
+    }
     setCacheReady(true);
   }, []);
 
@@ -239,20 +378,26 @@ export function ScreeningClient() {
       window.localStorage.setItem(
         AUDIT_CACHE_KEY,
         JSON.stringify({
+          auditMode,
           projectUrl,
           profileUrl,
           requirements,
           apiBase,
           model,
+          apiKey,
           configOpen,
           results: results.slice(0, 50),
+          activeResultId,
         }),
       );
     } catch {
-      // API Key 从不缓存；其余审核数据超出容量时仅影响持久化。
+      // 本地存储不可用时，审核仍可继续，只是不保留配置和记录。
     }
   }, [
+    auditMode,
+    activeResultId,
     apiBase,
+    apiKey,
     cacheReady,
     configOpen,
     model,
@@ -270,30 +415,128 @@ export function ScreeningClient() {
     }),
     [results],
   );
+  const recordCounts = useMemo(
+    () => ({
+      all: results.length,
+      project: results.filter((item) => resultSourceType(item) === "project")
+        .length,
+      resume: results.filter((item) => resultSourceType(item) === "resume")
+        .length,
+      recommended: results.filter((item) => item.verdict === "recommended")
+        .length,
+    }),
+    [results],
+  );
+  const filteredAuditResults = results.filter((item) =>
+    matchesRecordFilter(item, auditRecordFilter),
+  );
+  const activeResult =
+    filteredAuditResults.find((item) => item.id === activeResultId) ||
+    filteredAuditResults[0];
+  const activeResultIndex = activeResult
+    ? filteredAuditResults.findIndex((item) => item.id === activeResult.id)
+    : -1;
+
+  function changeRecordFilter(filter: AuditRecordFilter) {
+    setAuditRecordFilter(filter);
+    setPendingDeleteId("");
+    const firstMatch = results.find(
+      (item) => matchesRecordFilter(item, filter),
+    );
+    setActiveResultId(firstMatch?.id || "");
+  }
+
+  function deleteAuditResult(resultId: string) {
+    if (pendingDeleteId !== resultId) {
+      setPendingDeleteId(resultId);
+      return;
+    }
+
+    const currentIndex = filteredAuditResults.findIndex(
+      (item) => item.id === resultId,
+    );
+    const remainingVisible = filteredAuditResults.filter(
+      (item) => item.id !== resultId,
+    );
+    const remainingAll = results.filter((item) => item.id !== resultId);
+    const nextActive =
+      remainingVisible[Math.min(currentIndex, remainingVisible.length - 1)] ||
+      remainingAll[0];
+    setResults(remainingAll);
+    if (!remainingVisible.length && remainingAll.length) {
+      setAuditRecordFilter("all");
+    }
+    setActiveResultId(nextActive?.id || "");
+    setPendingDeleteId("");
+  }
+
+  async function readResumeFile(file?: File) {
+    if (!file) return;
+    setError("");
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!["pdf", "md", "markdown", "txt"].includes(extension || "")) {
+      setError("简历仅支持 PDF、Markdown 和 TXT 文件。");
+      return;
+    }
+    if (file.size > MAX_RESUME_BYTES) {
+      setError("简历文件不能超过 5MB。");
+      return;
+    }
+
+    setResumeReading(true);
+    try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const value = typeof reader.result === "string" ? reader.result : "";
+          const encoded = value.split(",", 2)[1];
+          if (!encoded) reject(new Error("未能读取简历文件。"));
+          else resolve(encoded);
+        };
+        reader.onerror = () => reject(new Error("未能读取简历文件。"));
+        reader.readAsDataURL(file);
+      });
+      setResumeFile({
+        fileName: file.name,
+        mimeType: file.type || "application/octet-stream",
+        size: file.size,
+        contentBase64,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "未能读取简历文件。");
+    } finally {
+      setResumeReading(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    if (!projectUrl.trim()) {
-      setError("请先填写 GitHub 或 GitLab 项目地址。");
+    if (auditMode === "project" && !projectUrl.trim()) {
+      setError("请填写开源项目或技术文章地址。");
       return;
     }
-    if (!apiKey.trim()) {
-      setConfigOpen(true);
-      setError("请在 AI 配置中填写 API Key 后再开始审核。");
-      requestAnimationFrame(() => apiKeyRef.current?.focus());
+    if (auditMode === "resume" && !resumeFile) {
+      setError("请先导入一份 PDF、Markdown 或 TXT 简历。");
       return;
     }
-
     setStatus("loading");
     try {
       const response = await fetch("/api/screen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          projectUrl: projectUrl.trim(),
-          profileUrl: profileUrl.trim() || undefined,
-          requirements,
+          projectUrl: auditMode === "project" ? projectUrl.trim() : undefined,
+          profileUrl:
+            auditMode === "project" ? profileUrl.trim() || undefined : undefined,
+          requirements: requirements.trim() || undefined,
+          resume: auditMode === "resume" && resumeFile
+            ? {
+                fileName: resumeFile.fileName,
+                mimeType: resumeFile.mimeType,
+                contentBase64: resumeFile.contentBase64,
+              }
+            : undefined,
           ai: { baseUrl: apiBase.trim(), model: model.trim(), apiKey: apiKey.trim() },
         }),
       });
@@ -305,9 +548,20 @@ export function ScreeningClient() {
         throw new Error("审核服务返回了无法识别的内容，请检查接口地址或代理配置。");
       }
       if (!response.ok) throw new Error(payload.error || "审核失败，请稍后重试。");
-      setResults((current) => [payload.result, ...current]);
-      setProjectUrl("");
-      setProfileUrl("");
+      const nextResult = payload.result as ScreeningResult;
+      setResults((current) => [
+        nextResult,
+        ...current.filter((item) => resultIdentity(item) !== resultIdentity(nextResult)),
+      ]);
+      setAuditRecordFilter(resultSourceType(nextResult));
+      setActiveResultId(nextResult.id);
+      setPendingDeleteId("");
+      if (auditMode === "project") {
+        setProjectUrl("");
+        setProfileUrl("");
+      } else {
+        setResumeFile(null);
+      }
       requestAnimationFrame(() => {
         resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
@@ -341,11 +595,11 @@ export function ScreeningClient() {
         <div className="hero-copy">
           <span className="section-kicker">AI 人才寻访 · 个人贡献者优先</span>
           <h1>
-            从开源项目中，
+            从项目与简历中，
             <br />
             找到真正能交付的人。
           </h1>
-          <p>审核来源、自然人身份、原创贡献与活跃度，再给出有证据的 AI 中文评价。</p>
+          <p>从技术基础、AI 工程、作品质量、工程交付、问题解决、学习成长、持续投入与岗位匹配综合审核，所有结论都说明证据和待核验项。</p>
         </div>
 
         <form
@@ -353,74 +607,38 @@ export function ScreeningClient() {
           onSubmit={submit}
           aria-busy={status === "loading"}
         >
-          <div className="form-heading">
+          <div className="form-heading audit-heading">
             <div>
-              <span>开始一次审核</span>
-              <small>支持四个代码平台及稀土掘金、CSDN文章</small>
+              <span>{auditMode === "project" ? "项目人才审核" : "简历人才审核"}</span>
+              <small>
+                {auditMode === "project"
+                  ? "依据公开作品与可核验证据审核，社区活跃仅作辅助参考"
+                  : "依据候选人简历进行标准化初筛与风险标记"}
+              </small>
             </div>
-            <span className="step-pill">约 30–60 秒</span>
+            <button
+              className={`api-config-shortcut ${apiKey ? "configured" : ""}`}
+              type="button"
+              onClick={() => setConfigOpen(!configOpen)}
+              aria-expanded={configOpen}
+              aria-controls="ai-config-panel"
+              disabled={status === "loading"}
+            >
+              <i aria-hidden="true" />
+              <span>
+                <b>AI 接口</b>
+                <small>
+                  {apiKey
+                    ? `${model} · 浏览器已保存`
+                    : `${model} · 使用 .env`}
+                </small>
+              </span>
+              <em>{configOpen ? "收起" : "设置"}</em>
+            </button>
           </div>
 
-          <label>
-            <span>开源项目或技术文章地址 <em>必填</em></span>
-            <input
-              type="url"
-              value={projectUrl}
-              onChange={(event) => {
-                setProjectUrl(event.target.value);
-                if (error) setError("");
-              }}
-              placeholder="GitHub / GitLab / Codeberg / Gitee 项目，或掘金 / CSDN文章"
-              autoComplete="url"
-              inputMode="url"
-              disabled={status === "loading"}
-            />
-          </label>
-
-          <label>
-            <span>个人用户或作者地址 <small>选填，可提高归因准确度</small></span>
-            <input
-              type="url"
-              value={profileUrl}
-              onChange={(event) => {
-                setProfileUrl(event.target.value);
-                if (error) setError("");
-              }}
-              placeholder="https://github.com/username"
-              autoComplete="url"
-              inputMode="url"
-              disabled={status === "loading"}
-            />
-          </label>
-
-          <label>
-            <span>本次人才要求</span>
-            <textarea
-              value={requirements}
-              onChange={(event) => setRequirements(event.target.value)}
-              rows={2}
-              disabled={status === "loading"}
-            />
-          </label>
-
-          <button
-            className="config-toggle"
-            type="button"
-            onClick={() => setConfigOpen(!configOpen)}
-            aria-expanded={configOpen}
-            aria-controls="ai-config-panel"
-            disabled={status === "loading"}
-          >
-            <span>
-              <i className={apiKey ? "configured" : ""} />
-              AI 接口配置
-              <small>{apiKey ? `${model} · 已配置` : "需要地址、模型和 API Key"}</small>
-            </span>
-            <b>{configOpen ? "收起" : "展开"}</b>
-          </button>
-
           {configOpen && (
-            <div className="config-panel" id="ai-config-panel">
+            <div className="config-panel top-config-panel" id="ai-config-panel">
               <label>
                 <span>接口地址</span>
                 <input
@@ -442,20 +660,226 @@ export function ScreeningClient() {
                 </label>
                 <label>
                   <span>API Key</span>
-                  <input
-                    type="password"
-                    ref={apiKeyRef}
-                    value={apiKey}
-                    onChange={(event) => setApiKey(event.target.value)}
-                    placeholder="sk-…"
-                    autoComplete="off"
-                    disabled={status === "loading"}
-                  />
+                  <div className="api-key-field">
+                    <input
+                      type={showApiKey ? "text" : "password"}
+                      value={apiKey}
+                      onChange={(event) => setApiKey(event.target.value)}
+                      placeholder="留空则使用 .env"
+                      autoComplete="off"
+                      disabled={status === "loading"}
+                    />
+                    <button type="button" onClick={() => setShowApiKey((value) => !value)}>
+                      {showApiKey ? "隐藏" : "显示"}
+                    </button>
+                  </div>
                 </label>
               </div>
-              <p>密钥只用于本次请求，不会保存在浏览器本地。</p>
+              <div className="config-storage-note">
+                <p>
+                  留空 API Key 时使用服务端 .env；填写后则使用当前浏览器配置。
+                </p>
+                {apiKey && (
+                  <button type="button" onClick={() => setApiKey("")}>
+                    清除本机密钥
+                  </button>
+                )}
+              </div>
             </div>
           )}
+
+          <div className="audit-mode-tabs" role="tablist" aria-label="选择审核方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={auditMode === "project"}
+              className={auditMode === "project" ? "active" : ""}
+              onClick={() => {
+                setAuditMode("project");
+                setError("");
+              }}
+              disabled={status === "loading"}
+            >
+              <span>项目人才审核</span>
+              <small>开源项目与个人贡献证据</small>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={auditMode === "resume"}
+              className={auditMode === "resume" ? "active" : ""}
+              onClick={() => {
+                setAuditMode("resume");
+                setError("");
+              }}
+              disabled={status === "loading"}
+            >
+              <span>简历人才审核</span>
+              <small>PDF、Markdown、TXT 简历</small>
+            </button>
+          </div>
+
+          <div className="audit-form-section-title">
+            <span>01</span>
+            <div>
+              <b>{auditMode === "project" ? "添加项目材料" : "导入候选人简历"}</b>
+              <small>
+                {auditMode === "project"
+                  ? "项目地址必填，个人主页可提高归因准确度"
+                  : "支持 PDF、Markdown 和 TXT，最大 5MB"}
+              </small>
+            </div>
+          </div>
+
+          {auditMode === "project" ? (
+            <>
+              <label>
+                <span>开源项目或技术文章地址 <em>必填</em></span>
+                <input
+                  type="url"
+                  value={projectUrl}
+                  onChange={(event) => {
+                    setProjectUrl(event.target.value);
+                    if (error) setError("");
+                  }}
+                  placeholder="GitHub / GitLab / Codeberg / Gitee 项目，或掘金 / CSDN文章"
+                  autoComplete="url"
+                  inputMode="url"
+                  disabled={status === "loading"}
+                />
+              </label>
+
+              <label>
+                <span>个人用户或作者地址 <small>选填，可提高归因准确度</small></span>
+                <input
+                  type="url"
+                  value={profileUrl}
+                  onChange={(event) => {
+                    setProfileUrl(event.target.value);
+                    if (error) setError("");
+                  }}
+                  placeholder="https://github.com/username"
+                  autoComplete="url"
+                  inputMode="url"
+                  disabled={status === "loading"}
+                />
+              </label>
+            </>
+          ) : (
+            <div
+              className={`resume-upload ${draggingFile ? "is-dragging" : ""} ${resumeFile ? "has-file" : ""}`}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setDraggingFile(true);
+              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+                  setDraggingFile(false);
+                }
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDraggingFile(false);
+                void readResumeFile(event.dataTransfer.files[0]);
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain"
+                onChange={(event) => {
+                  void readResumeFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+                disabled={status === "loading" || resumeReading}
+              />
+              {resumeFile ? (
+                <>
+                  <span className="resume-file-icon" aria-hidden="true">文</span>
+                  <div>
+                    <b>{resumeFile.fileName}</b>
+                    <small>{(resumeFile.size / 1024).toFixed(1)} KB · 已准备送审</small>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setResumeFile(null)}
+                    disabled={status === "loading"}
+                  >
+                    移除
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="resume-upload-icon" aria-hidden="true">＋</span>
+                  <div>
+                    <b>{resumeReading ? "正在读取简历…" : "导入候选人简历"}</b>
+                    <small>拖入文件，或点击选择 PDF / Markdown / TXT</small>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={status === "loading" || resumeReading}
+                  >
+                    选择文件
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="audit-form-section-title">
+            <span>02</span>
+            <div>
+              <b>
+                {auditMode === "project"
+                  ? "确认项目审核标准"
+                  : "确认简历审核标准"}
+              </b>
+              <small>
+                {auditMode === "project"
+                  ? "侧重项目价值与开源质量，不以 Star 和履历判断"
+                  : "严格核验经历、职责、成果与公开证据的一致性"}
+              </small>
+            </div>
+          </div>
+
+          <div className="default-standards">
+            {(auditMode === "project"
+              ? PROJECT_STANDARDS
+              : RESUME_STANDARDS
+            ).map(([label, score, description]) => (
+                <div key={label}>
+                  <span>{score}</span>
+                  <div>
+                    <b>{label}</b>
+                    <small>{description}</small>
+                  </div>
+                </div>
+              ))}
+          </div>
+
+          <div className="recommendation-threshold">
+            <b>
+              推荐参考线：{auditMode === "project" ? "65" : "70"} / 100
+            </b>
+            <span>
+              {auditMode === "project"
+                ? "代表作品值得进入人工沟通，不等同于录用结论"
+                : "简历证据要求更严格，推荐后仍需面试核验"}
+            </span>
+          </div>
+
+          <label>
+            <span>新增人才要求 <small>选填，不会覆盖默认标准</small></span>
+            <textarea
+              value={requirements}
+              onChange={(event) => setRequirements(event.target.value)}
+              rows={3}
+              placeholder="例如：必须有金融行情系统经验；熟悉 Python 与 Go；能独立完成 Agent 产品交付"
+              disabled={status === "loading"}
+            />
+          </label>
 
           {error && (
             <div className="form-error" role="alert">
@@ -467,11 +891,11 @@ export function ScreeningClient() {
             {status === "loading" ? (
               <>
                 <span className="spinner" />
-                正在采集证据并审核…
+                {auditMode === "project" ? "正在采集项目证据…" : "正在解析简历并审核…"}
               </>
             ) : (
               <>
-                开始 AI 审核
+                {auditMode === "project" ? "开始项目人才审核" : "开始简历人才审核"}
                 <span>→</span>
               </>
             )}
@@ -500,27 +924,142 @@ export function ScreeningClient() {
 
         <div className="policy-note">
           <span>审核顺序</span>
-          <b>开源来源</b>
+          <b>材料可信度</b>
           <i>→</i>
-          <b>自然人账号</b>
+          <b>技术、AI 与问题解决</b>
           <i>→</i>
-          <b>原创与活跃</b>
+          <b>作品与交付</b>
           <i>→</i>
-          <b>AI 能力评价</b>
+          <b>岗位匹配</b>
         </div>
 
         {results.length ? (
-          <div className="result-list">
-            {results.map((result) => (
-              <ResultCard result={result} key={result.id} />
-            ))}
+          <div className="audit-result-browser">
+            <div className="audit-record-controls">
+              <div className="audit-record-tabs" role="tablist" aria-label="审核记录类型">
+                {[
+                  ["all", "全部", recordCounts.all],
+                  ["project", "项目审核", recordCounts.project],
+                  ["resume", "简历审核", recordCounts.resume],
+                  ["recommended", "推荐", recordCounts.recommended],
+                ].map(([value, label, count]) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={auditRecordFilter === value}
+                    className={auditRecordFilter === value ? "active" : ""}
+                    onClick={() => changeRecordFilter(value as AuditRecordFilter)}
+                    key={value}
+                  >
+                    {label}
+                    <span>{count}</span>
+                  </button>
+                ))}
+              </div>
+              <small>切换只影响下方记录展示</small>
+            </div>
+
+            <div
+              className="audit-result-switcher"
+              role="tablist"
+              aria-label="切换审核候选人"
+            >
+              {filteredAuditResults.map((result, index) => (
+                <div
+                  className={`audit-switch-card ${activeResult?.id === result.id ? "active" : ""}`}
+                  key={result.id}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeResult?.id === result.id}
+                    className="audit-switch-select"
+                    onClick={() => {
+                      setActiveResultId(result.id);
+                      setPendingDeleteId("");
+                    }}
+                  >
+                    <span className="audit-switch-index">
+                      {index === 0 ? "最新" : `${index + 1}`}
+                    </span>
+                    <span className="audit-switch-person">
+                      <b>{result.candidate.name}</b>
+                      <small>
+                        {resultSourceType(result) === "resume" ? "简历审核" : "项目审核"}
+                        {" · "}@{result.candidate.username}
+                      </small>
+                    </span>
+                    <strong>{result.score}</strong>
+                  </button>
+                  <button
+                    type="button"
+                    className={`audit-switch-delete ${pendingDeleteId === result.id ? "confirm" : ""}`}
+                    onClick={() => deleteAuditResult(result.id)}
+                    onBlur={() => {
+                      if (pendingDeleteId === result.id) setPendingDeleteId("");
+                    }}
+                    aria-label={
+                      pendingDeleteId === result.id
+                        ? `确认删除 ${result.candidate.name} 的审核记录`
+                        : `删除 ${result.candidate.name} 的审核记录`
+                    }
+                  >
+                    {pendingDeleteId === result.id ? "确认删除" : "删除"}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="audit-result-toolbar">
+              <span>
+                正在查看 {activeResultIndex + 1}/{filteredAuditResults.length} ·
+                同一候选人再次审核会覆盖旧记录
+              </span>
+              <div>
+                <button
+                  type="button"
+                  disabled={activeResultIndex <= 0}
+                  onClick={() =>
+                    setActiveResultId(
+                      filteredAuditResults[activeResultIndex - 1]?.id || "",
+                    )
+                  }
+                >
+                  ← 上一位
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    activeResultIndex < 0 ||
+                    activeResultIndex >= filteredAuditResults.length - 1
+                  }
+                  onClick={() =>
+                    setActiveResultId(
+                      filteredAuditResults[activeResultIndex + 1]?.id || "",
+                    )
+                  }
+                >
+                  下一位 →
+                </button>
+              </div>
+            </div>
+
+            {activeResult ? (
+              <ResultCard result={activeResult} key={activeResult.id} />
+            ) : (
+              <div className="empty-state audit-filter-empty">
+                <i aria-hidden="true" />
+                <b>该类型还没有审核记录</b>
+                <span>可以切换到其他类型，或从上方发起一次新的审核。</span>
+              </div>
+            )}
           </div>
         ) : (
           <div className="empty-state audit-empty">
             <i aria-hidden="true" />
             <b>还没有审核记录</b>
-            <span>填写项目地址并配置 AI 接口后，审核结果会显示在这里。</span>
-            <small>结论将附带评分、风险与可复核证据</small>
+            <span>添加项目地址或导入候选人简历，配置 AI 接口后即可开始多维审核。</span>
+            <small>默认标准、维度评分、风险与可复核证据都会保留</small>
           </div>
         )}
       </section>

@@ -1,6 +1,12 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import {
+  FormEvent,
+  KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 type TalentResult = {
   id: string;
@@ -45,6 +51,16 @@ const platformOptions = [
 ] as const;
 
 const SEARCH_CACHE_KEY = "talent-screener:search:v1";
+const activityOptions = [
+  ["3", "3 个月内"],
+  ["6", "6 个月内"],
+  ["12", "12 个月内"],
+  ["24", "24 个月内"],
+] as const;
+const sortOptions = [
+  ["updated", "最近更新"],
+  ["stars", "项目热度"],
+] as const;
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -62,6 +78,130 @@ function criteriaSignature(criteria: SearchCriteria) {
   });
 }
 
+function talentIdentity(talent: TalentResult) {
+  const profile = talent.profileUrl.trim().replace(/\/+$/, "").toLowerCase();
+  return profile || `${talent.platform}:${talent.username.trim().toLowerCase()}`;
+}
+
+function dedupeTalents(items: TalentResult[]) {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = talentIdentity(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function SingleSelectMenu({
+  value,
+  options,
+  disabled,
+  ariaLabel,
+  onChange,
+}: {
+  value: string;
+  options: ReadonlyArray<readonly [string, string]>;
+  disabled: boolean;
+  ariaLabel: string;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex(([optionValue]) => optionValue === value),
+  );
+  const selectedLabel = options[selectedIndex]?.[1] || "请选择";
+
+  useEffect(() => {
+    if (!open) return;
+
+    function closeOnOutsideClick(event: PointerEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    requestAnimationFrame(() => optionRefs.current[selectedIndex]?.focus());
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open, selectedIndex]);
+
+  function choose(nextValue: string) {
+    onChange(nextValue);
+    setOpen(false);
+  }
+
+  function handleOptionKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex = (index + direction + options.length) % options.length;
+    optionRefs.current[nextIndex]?.focus();
+  }
+
+  return (
+    <div
+      className={`single-select ${open ? "is-open" : ""}`}
+      ref={rootRef}
+    >
+      <button
+        className="platform-trigger single-select-trigger"
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`${ariaLabel}：${selectedLabel}`}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{selectedLabel}</span>
+        <i aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          className="single-select-menu"
+          role="listbox"
+          aria-label={ariaLabel}
+        >
+          {options.map(([optionValue, label], index) => {
+            const selected = optionValue === value;
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className={selected ? "selected" : ""}
+                ref={(node) => {
+                  optionRefs.current[index] = node;
+                }}
+                onClick={() => choose(optionValue)}
+                onKeyDown={(event) => handleOptionKeyDown(event, index)}
+                key={optionValue}
+              >
+                <span>{label}</span>
+                <b aria-hidden="true">{selected ? "✓" : ""}</b>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SearchClient() {
   const [keywords, setKeywords] = useState("");
   const [platforms, setPlatforms] = useState<string[]>(
@@ -76,6 +216,7 @@ export function SearchClient() {
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
+  const [viewPage, setViewPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [lastSubmittedCriteria, setLastSubmittedCriteria] = useState<SearchCriteria | null>(null);
   const [resultPlatforms, setResultPlatforms] = useState<TalentResult["platform"][]>([]);
@@ -98,9 +239,10 @@ export function SearchClient() {
         if (typeof value.activeWithin === "string") setActiveWithin(value.activeWithin);
         if (typeof value.chineseOnly === "boolean") setChineseOnly(value.chineseOnly);
         if (typeof value.sort === "string") setSort(value.sort);
-        if (Array.isArray(value.results)) setResults(value.results);
+        if (Array.isArray(value.results)) setResults(dedupeTalents(value.results));
         if (typeof value.searched === "boolean") setSearched(value.searched);
         if (Number.isFinite(value.page)) setPage(value.page);
+        if (Number.isFinite(value.viewPage)) setViewPage(value.viewPage);
         if (typeof value.hasMore === "boolean") setHasMore(value.hasMore);
         if (value.lastSubmittedCriteria) setLastSubmittedCriteria(value.lastSubmittedCriteria);
       }
@@ -126,6 +268,7 @@ export function SearchClient() {
           results: results.slice(0, 120),
           searched,
           page,
+          viewPage,
           hasMore,
           lastSubmittedCriteria,
         }),
@@ -146,6 +289,7 @@ export function SearchClient() {
     results,
     searched,
     sort,
+    viewPage,
   ]);
 
   useEffect(() => {
@@ -203,11 +347,18 @@ export function SearchClient() {
   const availableResultPlatforms = [
     ...new Set(results.map((talent) => talent.platform)),
   ];
-  const visibleResults = resultPlatforms.length
+  const filteredResults = resultPlatforms.length
     ? results.filter((talent) => resultPlatforms.includes(talent.platform))
     : results;
+  const totalViewPages = Math.max(1, Math.ceil(filteredResults.length / 6));
+  const safeViewPage = Math.min(viewPage, totalViewPages);
+  const visibleResults = filteredResults.slice(
+    (safeViewPage - 1) * 6,
+    safeViewPage * 6,
+  );
 
   function toggleResultPlatform(platform: TalentResult["platform"]) {
+    setViewPage(1);
     setResultPlatforms((current) =>
       current.includes(platform)
         ? current.filter((item) => item !== platform)
@@ -215,8 +366,8 @@ export function SearchClient() {
     );
   }
 
-  async function runSearch(targetPage: number, append: boolean) {
-    const criteria = append
+  async function runSearch(targetPage: number, reuseSubmittedCriteria: boolean) {
+    const criteria = reuseSubmittedCriteria
       ? lastSubmittedCriteria ?? draftCriteria
       : draftCriteria;
     if (!criteria.platforms.length) {
@@ -226,11 +377,9 @@ export function SearchClient() {
     setError("");
     setLoading(true);
     setPlatformMenuOpen(false);
-    if (!append) {
-      requestAnimationFrame(() => {
-        resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    }
+    requestAnimationFrame(() => {
+      resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
     try {
       const response = await fetch("/api/search", {
         method: "POST",
@@ -249,18 +398,18 @@ export function SearchClient() {
         throw new Error("搜索服务返回了无法识别的内容，请检查网络或代理配置。");
       }
       if (!response.ok) throw new Error(payload.error || "搜索失败，请稍后重试。");
-      setResults((current) =>
-        append
-          ? [
-              ...new Map(
-                [...current, ...payload.results].map((item: TalentResult) => [item.id, item]),
-              ).values(),
-            ]
-          : payload.results,
+      const incoming = Array.isArray(payload.results) ? payload.results : [];
+      const nextResults =
+        targetPage === 1
+          ? dedupeTalents(incoming)
+          : dedupeTalents([...results, ...incoming]);
+      setResults(nextResults);
+      setViewPage(
+        targetPage === 1 ? 1 : Math.max(1, Math.ceil(nextResults.length / 6)),
       );
-      if (!append) {
+      if (targetPage === 1) setResultPlatforms([]);
+      if (!reuseSubmittedCriteria) {
         setLastSubmittedCriteria(criteria);
-        setResultPlatforms([]);
       }
       setSearched(true);
       setPage(targetPage);
@@ -405,23 +554,23 @@ export function SearchClient() {
             </div>
             <label>
               <span>最近活跃</span>
-              <select
+              <SingleSelectMenu
                 value={activeWithin}
+                options={activityOptions}
                 disabled={loading}
-                onChange={(event) => setActiveWithin(event.target.value)}
-              >
-                <option value="3">3 个月内</option>
-                <option value="6">6 个月内</option>
-                <option value="12">12 个月内</option>
-                <option value="24">24 个月内</option>
-              </select>
+                ariaLabel="最近活跃"
+                onChange={setActiveWithin}
+              />
             </label>
             <label>
               <span>排序</span>
-              <select value={sort} disabled={loading} onChange={(event) => setSort(event.target.value)}>
-                <option value="updated">最近更新</option>
-                <option value="stars">项目热度</option>
-              </select>
+              <SingleSelectMenu
+                value={sort}
+                options={sortOptions}
+                disabled={loading}
+                ariaLabel="排序"
+                onChange={setSort}
+              />
             </label>
             <label className="check-label">
               <input
@@ -552,8 +701,8 @@ export function SearchClient() {
             <h2>
               {searched
                 ? resultPlatforms.length
-                  ? `显示 ${visibleResults.length} / ${results.length} 位候选人`
-                  : `找到 ${results.length} 位候选人`
+                  ? `第 ${safeViewPage} 页 · 显示 ${visibleResults.length} / ${filteredResults.length} 位`
+                  : `第 ${safeViewPage} 页 · 已缓存 ${results.length} 位候选人`
                 : "等待开始搜索"}
             </h2>
           </div>
@@ -573,7 +722,10 @@ export function SearchClient() {
               <button
                 type="button"
                 className={resultPlatforms.length === 0 ? "selected" : ""}
-                onClick={() => setResultPlatforms([])}
+                onClick={() => {
+                  setResultPlatforms([]);
+                  setViewPage(1);
+                }}
               >
                 全部 <span>{results.length}</span>
               </button>
@@ -593,6 +745,44 @@ export function SearchClient() {
               ))}
             </div>
           </div>
+        )}
+
+        {searched && (totalViewPages > 1 || hasMore) && (
+          <nav className="results-pagination" aria-label="人才搜索结果分页">
+            <div>
+              <b>已加载 {results.length} 位候选人</b>
+              <span>每页最多 6 位，上一页读取缓存且不重复请求</span>
+            </div>
+            <div>
+              <button
+                type="button"
+                disabled={loading || safeViewPage <= 1}
+                onClick={() => setViewPage((current) => Math.max(1, current - 1))}
+              >
+                ← 上一页
+              </button>
+              <span>{safeViewPage} / {totalViewPages}</span>
+              <button
+                type="button"
+                disabled={
+                  loading || (safeViewPage >= totalViewPages && !hasMore)
+                }
+                onClick={() => {
+                  if (safeViewPage < totalViewPages) {
+                    setViewPage((current) => current + 1);
+                  } else {
+                    void runSearch(page + 1, true);
+                  }
+                }}
+              >
+                {loading
+                  ? "正在搜索更多…"
+                  : safeViewPage < totalViewPages
+                    ? "下一页 →"
+                    : "搜索更多候选人 →"}
+              </button>
+            </div>
+          </nav>
         )}
 
         {results.length ? (
@@ -698,16 +888,6 @@ export function SearchClient() {
           </div>
         )}
 
-        {searched && hasMore && (
-          <button
-            className="load-more"
-            type="button"
-            disabled={loading}
-            onClick={() => runSearch(page + 1, true)}
-          >
-            {loading ? "正在加载…" : "加载更多候选人"}
-          </button>
-        )}
       </section>
 
       <footer>
